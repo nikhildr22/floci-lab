@@ -31,12 +31,12 @@ Legend: `TODO` · `WIP` · `REVIEW` · `DONE`
 | 21 | SQL + Redis Resources UI sections | subagent: ui4 | **DONE** | `resource-explorer`, `api.service.ts`, `lab-store.service.ts` |
 | 22 | Azure SQL + Redis lessons (2) + reference cards | subagent: content4 | **DONE** | `src/app/data/lessons.ts` (15 lessons, 84 steps), `reference.ts` (22 cards) |
 | 23 | Integrate round 4: tests, validator, build, browser check, push | lead | **DONE** | validator PASS 84/84; SQL/Redis browser check pass |
-| 24 | Real-mode backend core: bridge infra + Blob/Table/KV/Cosmos/Functions vs :4577 | subagent: real1 | **WIP** | SPEC §10.2 subset |
-| 25 | Real-mode engines+messaging: Postgres/MySQL/SQL/Redis/SB/EH vs :4577 | subagent: real2 | **WIP** | SPEC §10.2 subset; probe-first |
-| 26 | Real-mode UI: SIM/REAL toggle + real panels + Floci UI links | subagent: realui | **WIP** | `workspace-ui`, `workspace`, `shared/real-explorer` |
-| 27 | Reference: "Real floci-az" section (verified commands) | subagent: realcontent | **WIP** | `src/app/data/reference.ts` |
-| 28 | Enable real sidecars (container recreate w/ envs) + re-setup | lead | **TODO** | after real1/real2 report exact envs |
-| 29 | Integrate round 5: tests, validator, builds, real-mode browser check, push | lead | **TODO** | |
+| 24 | Real-mode backend core: bridge infra + Blob/Table/KV/Cosmos/Functions vs :4577 | subagent: real1 | **DONE** | `RealBridge.cs` · blob/table/kv/cosmos/functions live-verified |
+| 25 | Real-mode engines+messaging: Postgres/MySQL/SQL/Redis/SB/EH vs :4577 | subagent: real2 | **DONE** | `RealEngines.cs` · PG/MySQL/Redis/SB/EH live; SQL managed (SA login fix by lead) |
+| 26 | Real-mode UI: SIM/REAL toggle + real panels + Floci UI links | subagent: realui | **DONE** | `shared/real-explorer`, workspace toggle |
+| 27 | Reference: "Real floci-az" section (verified commands) | subagent: realcontent | **DONE** | `src/app/data/reference.ts` (31 cards) |
+| 28 | Enable real sidecars (container recreate w/ envs) + re-setup | lead | **DONE** | SB un-mocked, SQL managed+EULA, TLS on; setup OK; UI restored |
+| 29 | Integrate round 5: tests, validator, builds, real-mode browser check, push | lead | **DONE** | 115 tests; validator PASS; real-mode browser check pass |
 
 ## Definition of done
 
