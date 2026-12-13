@@ -25,6 +25,8 @@ const MIN_STATE: LabState = {
   keyVaults: [],
   cosmos: { account: 'cosmos-floci-lab', databases: [] },
   tables: [],
+  sql: { server: 'sql-floci-lab', databases: [] },
+  caches: [],
 };
 
 describe('App shell', () => {

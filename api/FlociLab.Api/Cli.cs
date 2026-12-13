@@ -77,6 +77,14 @@ public static class CliRunner
                     "  floci table entity get <table> --pk <pk> --rk <rk>",
                     "  floci table entity delete <table> --pk <pk> --rk <rk>",
                     "  floci table entity list <table> [--pk <pk>]",
+                    "",
+                    "Azure SQL:",
+                    "  floci sql exec \"<sql>\" [--db <name>]  (one T-SQL statement; --db defaults to the first database)",
+                    "  floci sql db create <name>",
+                    "",
+                    "Azure Cache for Redis:",
+                    "  floci redis cache create <name>",
+                    "  floci redis <cache> <COMMAND> [args...]   e.g. floci redis redis-floci-lab SET session:42 \"abc\" EX 300",
                 ]);
                 return (lines, 0);
             }
@@ -98,6 +106,9 @@ public static class CliRunner
                         lines.Add($"Key Vault    {state.KeyVaults.Count} vault(s)");
                         lines.Add($"Cosmos       {state.Cosmos.Databases.Count} database(s) in {state.Cosmos.Account}");
                         lines.Add($"Tables       {state.Tables.Count} table(s)");
+                        lines.Add($"Azure SQL    {state.Sql.Databases.Count} database(s) in {state.Sql.Server}");
+                        SqlRedis.SweepExpired(state);
+                        lines.Add($"Redis        {state.Caches.Count} cache(s), {state.Caches.Sum(c => c.Keys.Count)} key(s)");
                         lines.Add($"Repo         {state.Repo.ProjectDir} ({state.Repo.Framework}, {state.Repo.FunctionName})");
                         if (state.Artifact is { } artifact)
                             lines.Add($"Artifact     {artifact.Id} published={artifact.Published} packaged={artifact.Packaged} rootValid={artifact.RootValid}");
@@ -512,6 +523,64 @@ public static class CliRunner
                         throw new LabException("Usage: floci table create <name> | floci table entity upsert|get|delete|list …");
                     }
 
+                    case "sql":
+                    {
+                        var verb = tokens.Count >= 3 ? tokens[2].ToLowerInvariant() : "";
+                        if (verb == "db" && tokens.Count >= 4 && tokens[3].Equals("create", StringComparison.OrdinalIgnoreCase))
+                        {
+                            if (tokens.Count < 5) throw new LabException("Usage: floci sql db create <name>");
+                            var db = SqlRedis.CreateSqlDb(state, tokens[4]);
+                            lines.Add($"Created SQL database '{db.Name}' on server '{state.Sql.Server}'.");
+                            return (lines, 0);
+                        }
+                        if (verb == "exec")
+                        {
+                            if (tokens.Count < 4) throw new LabException("Usage: floci sql exec \"<sql>\" [--db <name>]");
+                            var dbName = ShellUtil.Flag(tokens, "--db") ?? ShellUtil.Flag(tokens, "--database");
+                            var sql = ExtractSql(tokens);
+                            if (string.IsNullOrWhiteSpace(sql))
+                                throw new LabException("Usage: floci sql exec \"<sql>\" [--db <name>]");
+                            var result = SqlRedis.ExecuteSql(state, dbName, sql);
+                            if (result.Columns is not null)
+                            {
+                                lines.Add(Mask(string.Join(" | ", result.Columns)));
+                                foreach (var row in result.Rows ?? [])
+                                    lines.Add(Mask(string.Join(" | ", result.Columns.Select(c => row.TryGetValue(c, out var v) ? v : ""))));
+                            }
+                            lines.Add($"({result.Affected} row(s) affected)");
+                            return (lines, 0);
+                        }
+                        throw new LabException("Usage: floci sql exec \"<sql>\" [--db <name>] | floci sql db create <name>");
+                    }
+
+                    case "redis":
+                    {
+                        /* floci redis cache create <name> */
+                        if (tokens.Count >= 4 &&
+                            tokens[2].Equals("cache", StringComparison.OrdinalIgnoreCase) &&
+                            tokens[3].Equals("create", StringComparison.OrdinalIgnoreCase))
+                        {
+                            if (tokens.Count < 5) throw new LabException("Usage: floci redis cache create <name>");
+                            var cache = SqlRedis.CreateRedisCache(state, tokens[4]);
+                            lines.Add($"Created Redis cache '{cache.Name}'.");
+                            return (lines, 0);
+                        }
+                        /* floci redis <cache> <COMMAND> [args...] */
+                        if (tokens.Count < 4)
+                            throw new LabException("Usage: floci redis <cache> <COMMAND> [args...] | floci redis cache create <name>");
+                        var result = SqlRedis.ExecuteRedis(state, tokens[2], tokens.Skip(3).ToList());
+                        if (result.Length == 0)
+                        {
+                            lines.Add("(empty)");
+                        }
+                        else
+                        {
+                            foreach (var part in result.Split('\n'))
+                                lines.Add(Mask(part));
+                        }
+                        return (lines, 0);
+                    }
+
                     case "function":
                     {
                         if (tokens.Count >= 5 && tokens[2].Equals("add", StringComparison.OrdinalIgnoreCase))
@@ -624,6 +693,31 @@ public static class CliRunner
             lines.Add(Mask(ex.Message));
             return (lines, 1);
         }
+    }
+
+    /// <summary>
+    /// Rebuilds the SQL statement for `floci sql exec`: the (usually single,
+    /// double-quoted) statement token plus any unquoted remainder, with the
+    /// --db/--database flag pair removed. Inner single-quoted SQL literals are
+    /// preserved because the shell tokenizer only strips the outer quotes.
+    /// </summary>
+    private static string ExtractSql(IReadOnlyList<string> tokens)
+    {
+        var parts = new List<string>();
+        for (var i = 3; i < tokens.Count; i++)
+        {
+            var t = tokens[i];
+            if (t.Equals("--db", StringComparison.OrdinalIgnoreCase) || t.Equals("--database", StringComparison.OrdinalIgnoreCase))
+            {
+                if (i + 1 < tokens.Count) i++; /* skip the flag value */
+                continue;
+            }
+            if (t.StartsWith("--db=", StringComparison.OrdinalIgnoreCase) ||
+                t.StartsWith("--database=", StringComparison.OrdinalIgnoreCase))
+                continue;
+            parts.Add(t);
+        }
+        return string.Join(" ", parts);
     }
 
     /// <summary>Parses --props "k=v,k2=v2" (comma pairs; each pair splits on its first '=').</summary>

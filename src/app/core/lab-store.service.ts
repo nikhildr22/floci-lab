@@ -1,5 +1,5 @@
 import { Injectable, inject, signal } from '@angular/core';
-import { ApiService, KvSecretShowResponse, TriggerFireResponse } from './api.service';
+import { ApiService, KvSecretShowResponse, SqlExecResponse, TriggerFireResponse } from './api.service';
 import { ToastService } from './toast.service';
 import {
   AppDraft,
@@ -727,6 +727,59 @@ export class LabStore {
     } finally {
       this._busy.set(false);
     }
+  }
+
+  /* ------------------------------------------- azure sql + redis (§9) */
+
+  async sqlCreateDb(name: string): Promise<void> {
+    await this.withBusy(async () => {
+      this.applyState(await this.api.sqlCreateDb(name));
+      this.log('success', `Created Azure SQL database '${name}'.`);
+      this.toast.show(`SQL database '${name}' created.`, 'good');
+    }, 'Create SQL database');
+  }
+
+  /**
+   * Runs one T-SQL statement. Returns the payload (columns/rows/affected) so
+   * callers can render it inline; errors (400 {error}) propagate via fail()
+   * (logged + toasted) for the caller to display. State is applied/refreshed
+   * so DDL/DML is reflected in the explorer immediately.
+   */
+  async sqlExec(db: string, sql: string): Promise<SqlExecResponse> {
+    return this.withBusyValue(async () => {
+      this.log('command', sql.trim());
+      const res = await this.api.sqlExec(db, sql);
+      await this.applyOrRefresh(res.state);
+      if (res.columns) {
+        this.log('info', `SQL on '${db}': ${res.rows?.length ?? 0} row(s) returned (affected ${res.affected}).`);
+      } else {
+        this.log('success', `SQL on '${db}': ${res.affected} row(s) affected.`);
+      }
+      return res;
+    }, 'Execute SQL');
+  }
+
+  async redisCreateCache(name: string): Promise<void> {
+    await this.withBusy(async () => {
+      this.applyState(await this.api.redisCreateCache(name));
+      this.log('success', `Created Redis cache '${name}'.`);
+      this.toast.show(`Redis cache '${name}' created.`, 'good');
+    }, 'Create Redis cache');
+  }
+
+  /**
+   * Runs one Redis command and returns its string result. Errors propagate
+   * via fail() (logged + toasted) for the caller to display inline; state is
+   * applied/refreshed so the key list stays current.
+   */
+  async redisExec(cache: string, command: string): Promise<string> {
+    return this.withBusyValue(async () => {
+      this.log('command', command.trim());
+      const res = await this.api.redisExec(cache, command);
+      await this.applyOrRefresh(res.state);
+      this.log('info', `Redis on '${cache}': ${command.trim()} → ${res.result}`);
+      return res.result;
+    }, 'Redis command');
   }
 
   async addFunction(app: string, name: string, trigger?: string, methods?: string[]): Promise<void> {

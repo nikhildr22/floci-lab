@@ -1772,5 +1772,352 @@ Delete names the exact pair, so Grace — same partition, different row key — 
 Rule of thumb: if \`(pk, rk)\` and simple properties answer the query, Table Storage is the honest, cheap fit. Reach for Cosmos when the query itself — SQL filters, global reads/writes, consistency choices — is the requirement.`
       }
     ]
+  },
+  {
+    id: 'azure-sql',
+    title: 'Azure SQL',
+    blurb: 'Create appdb, build an employees table, and run INSERT, SELECT, UPDATE, and DELETE in T-SQL.',
+    icon: 'list',
+    level: 'core',
+    setup: [],
+    steps: [
+      {
+        id: 'sql-what',
+        title: 'Rows, tables, and T-SQL',
+        info: true,
+        text: `Azure SQL is Microsoft's relational database service, and it still runs most business data for a reason: structure, integrity, and joins you can reason about.
+
+- A **server** (\`sql-floci-lab\` here) holds **databases**; a database holds **tables**; a table holds **rows**, each row following declared **columns** with types
+- You talk to it in **T-SQL**: \`CREATE\` shapes, \`INSERT\` adds rows, \`SELECT\` reads, \`UPDATE\` and \`DELETE\` change them
+- The relational model earns its keep with transactions (all-or-nothing multi-row changes), constraints, and joins across tables — the things documents and key-value stores make you rebuild by hand
+
+This sim parses one T-SQL statement per \`floci sql exec\` call: \`CREATE DATABASE\`, \`CREATE TABLE\`, \`INSERT\`, \`SELECT\`, \`UPDATE\`, and \`DELETE\`. Keywords are case-insensitive, and the Resources SQL panel shows the result.
+`,
+        tip: 'SQL strings use single quotes. The double quotes in these CLI commands are the shell quoting the whole statement.'
+      },
+      {
+        id: 'sql-create-db',
+        title: 'Create the appdb database',
+        text: `Run:
+
+\`floci sql exec "CREATE DATABASE appdb"\`
+
+An empty database on server \`sql-floci-lab\`. Nothing targets it yet — the next statement names it explicitly with \`--db appdb\`. (There is also a shortcut \`floci sql db create <name>\`; \`exec\` is the form this lesson sticks to, since every other step uses it.)`,
+        task: { kind: 'cli', placeholder: 'floci sql exec "CREATE DATABASE appdb"' },
+        check: {
+          type: 'sqlDb',
+          name: 'appdb',
+          label: 'Database appdb exists'
+        },
+        after: 'Database appdb created, empty until you add a table.'
+      },
+      {
+        id: 'sql-create-table',
+        title: 'Create the employees table',
+        text: `Run:
+
+\`floci sql exec "CREATE TABLE employees (id INT, name NVARCHAR(100), city NVARCHAR(100))" --db appdb\`
+
+The parenthesised list declares the columns: \`id\` as \`INT\`, and \`name\`/\`city\` as \`NVARCHAR(100)\` — variable-length text up to 100 characters. \`--db appdb\` says which database the statement runs against; without it, the sim uses the first database. Types are stored verbatim, so the panel shows exactly what you declared.`,
+        hint: 'The whole CREATE TABLE is one quoted statement; `--db appdb` goes after the closing quote.',
+        task: {
+          kind: 'cli',
+          placeholder: 'floci sql exec "CREATE TABLE employees (id INT, name NVARCHAR(100), city NVARCHAR(100))" --db appdb'
+        },
+        check: {
+          type: 'sqlTable',
+          db: 'appdb',
+          name: 'employees',
+          label: 'Table employees exists in appdb'
+        },
+        after: 'Table employees created with id, name, and city columns.'
+      },
+      {
+        id: 'sql-insert-ada',
+        title: 'Insert the first row',
+        text: `Insert Ada:
+
+\`floci sql exec "INSERT INTO employees (id, name, city) VALUES (1, 'Ada', 'Berlin')" --db appdb\`
+
+The column list names ids and names in order; \`VALUES\` supplies one literal per column, positionally. \`'Ada'\` and \`'Berlin'\` are SQL string literals — single quotes inside the statement, while the double quotes around the whole statement belong to the shell.`,
+        hint: 'Keep the single quotes around Ada and Berlin; they become the stored values.',
+        task: {
+          kind: 'cli',
+          placeholder: "floci sql exec \"INSERT INTO employees (id, name, city) VALUES (1, 'Ada', 'Berlin')\" --db appdb"
+        },
+        check: {
+          type: 'sqlRows',
+          db: 'appdb',
+          table: 'employees',
+          minCount: 1,
+          label: 'employees holds at least 1 row'
+        },
+        after: 'Ada inserted. One row in employees.'
+      },
+      {
+        id: 'sql-insert-grace',
+        title: 'Insert a second row',
+        text: `Insert Grace, in a different city:
+
+\`floci sql exec "INSERT INTO employees (id, name, city) VALUES (2, 'Grace', 'Munich')" --db appdb\`
+
+Two rows, two cities. That spread is what makes the next step interesting: a \`WHERE\` clause can now tell Berlin and Munich apart.`,
+        hint: 'Same shape as Ada\'s insert; only the id, name, and city change.',
+        task: {
+          kind: 'cli',
+          placeholder: "floci sql exec \"INSERT INTO employees (id, name, city) VALUES (2, 'Grace', 'Munich')\" --db appdb"
+        },
+        check: {
+          type: 'sqlRows',
+          db: 'appdb',
+          table: 'employees',
+          minCount: 2,
+          label: 'employees holds at least 2 rows'
+        },
+        after: 'Grace inserted. Two rows: Berlin and Munich.'
+      },
+      {
+        id: 'sql-select-berlin',
+        title: 'Read with SELECT and WHERE',
+        text: `Query for the Berlin employee:
+
+\`floci sql exec "SELECT id, name FROM employees WHERE city = 'Berlin'" --db appdb\`
+
+\`SELECT id, name\` picks the columns to return (note: \`city\` is not selected), \`FROM employees\` names the table, and \`WHERE city = 'Berlin'\` keeps only matching rows — Ada, not Grace. Drop the \`WHERE\` and you get every row; that is the whole filtering idea in one clause.
+
+A \`SELECT\` is a read: it stores nothing, so the row count stays at 2.`,
+        hint: 'Id and name are the selected columns; the WHERE predicate filters on city.',
+        task: {
+          kind: 'cli',
+          placeholder: "floci sql exec \"SELECT id, name FROM employees WHERE city = 'Berlin'\" --db appdb"
+        },
+        check: {
+          type: 'sqlRows',
+          db: 'appdb',
+          table: 'employees',
+          minCount: 2,
+          label: 'employees still holds at least 2 rows after the SELECT'
+        },
+        after: 'SELECT matched the Berlin row only. Reads change nothing.'
+      },
+      {
+        id: 'sql-update-ada',
+        title: 'Update one row',
+        text: `Move Ada to Bonn:
+
+\`floci sql exec "UPDATE employees SET city = 'Bonn' WHERE id = 1" --db appdb\`
+
+\`SET city = 'Bonn'\` is the change; \`WHERE id = 1\` scopes it to Ada's row. Without a \`WHERE\`, an update rewrites every row — this sim requires the clause, which is a good habit enforced. The row count is unchanged at 2: verify in the Resources SQL panel that id 1 now shows city \`Bonn\` and Grace is untouched.`,
+        hint: 'SET changes the city; WHERE id = 1 picks the single row to change.',
+        task: {
+          kind: 'cli',
+          placeholder: "floci sql exec \"UPDATE employees SET city = 'Bonn' WHERE id = 1\" --db appdb"
+        },
+        check: {
+          type: 'sqlRows',
+          db: 'appdb',
+          table: 'employees',
+          minCount: 2,
+          label: 'employees still holds at least 2 rows after the UPDATE'
+        },
+        after: 'Ada updated to Bonn. Verify id 1 in the Resources SQL panel.'
+      },
+      {
+        id: 'sql-delete-grace',
+        title: 'Delete a row',
+        text: `Remove Grace:
+
+\`floci sql exec "DELETE FROM employees WHERE id = 2" --db appdb\`
+
+\`WHERE id = 2\` deletes exactly that row; Ada (now in Bonn) stays. The count drops from two to one — there is no exact-count check for this, so verify in the Resources SQL panel that employees now holds a single row, id 1 in Bonn.`,
+        hint: 'The WHERE clause is the safety: id = 2 deletes Grace only.',
+        task: {
+          kind: 'cli',
+          placeholder: "floci sql exec \"DELETE FROM employees WHERE id = 2\" --db appdb"
+        },
+        check: {
+          type: 'sqlRows',
+          db: 'appdb',
+          table: 'employees',
+          exists: true,
+          minCount: 1,
+          label: 'employees table exists and still holds at least 1 row after the DELETE (verify the count dropped to 1 in the panel)'
+        },
+        after: 'Grace deleted. One row left: Ada in Bonn.'
+      }
+    ]
+  },
+  {
+    id: 'redis',
+    title: 'Redis cache',
+    blurb: 'Seed a session with a TTL, count with INCR, and store a hash and a list in the redis-floci-lab cache.',
+    icon: 'key',
+    level: 'core',
+    setup: [],
+    steps: [
+      {
+        id: 'redis-what',
+        title: 'Sub-millisecond memory, typed keys',
+        info: true,
+        text: `Redis is an in-memory data store: keys live in RAM on the server, so reads and writes land in well under a millisecond. This lab seeds one cache, \`redis-floci-lab\`, empty and ready.
+
+- Every key has a **type**: **string** (plain values, counters, serialized blobs), **hash** (field/value pairs under one key), **list** (ordered, push/pop at either end), and **set** (unique members). Acting on a key as the wrong type is an error (\`WRONGTYPE\`)
+- Keys can carry a **TTL**: \`SET ... EX 300\` expires that key after 300 seconds. Here expiry is lazy — swept on the next read or write
+- **Eviction**: when memory fills, Redis drops keys by policy (commonly approximate LRU) instead of failing writes. Data can disappear under pressure; that is normal cache behaviour, not data loss to fear — if the cache is disposable
+- The classic pattern is **cache-aside**: check the cache, on a miss load from the real store (SQL, say), then \`SET\` the answer back with a TTL. The next caller hits memory`,
+        tip: 'Redis is a cache first. The source of truth lives elsewhere, unless you deliberately turn on persistence.'
+      },
+      {
+        id: 'redis-set-session',
+        title: 'Set a session with a TTL',
+        text: `Run:
+
+\`floci redis redis-floci-lab SET session:42 "abc123" EX 300\`
+
+Cache name first, then the Redis command. \`session:42\` follows the usual \`prefix:id\` naming convention, \`"abc123"\` is the string value, and \`EX 300\` sets a 300-second TTL — the session token quietly expires in five minutes unless it is refreshed.`,
+        hint: 'Cache, verb, key, quoted value, then `EX 300` last.',
+        task: { kind: 'cli', placeholder: 'floci redis redis-floci-lab SET session:42 "abc123" EX 300' },
+        check: {
+          type: 'redisKey',
+          cache: 'redis-floci-lab',
+          key: 'session:42',
+          exists: true,
+          keyType: 'string',
+          valueEquals: 'abc123',
+          label: 'session:42 is a string key holding abc123'
+        },
+        after: 'Session stored with a 300-second TTL.'
+      },
+      {
+        id: 'redis-get-session',
+        title: 'Read it back',
+        text: `Get the session:
+
+\`floci redis redis-floci-lab GET session:42\`
+
+The output shows \`abc123\` — the round trip works, and this read changed nothing (the TTL keeps counting down). A missing key would return \`(nil)\` instead; here the session is alive.`,
+        task: { kind: 'cli', placeholder: 'floci redis redis-floci-lab GET session:42' },
+        check: {
+          type: 'redisKey',
+          cache: 'redis-floci-lab',
+          key: 'session:42',
+          exists: true,
+          valueEquals: 'abc123',
+          label: 'session:42 still exists holding abc123 after the GET'
+        },
+        after: 'GET returned abc123. The session is alive.'
+      },
+      {
+        id: 'redis-incr-first',
+        title: 'Count a first visit',
+        text: `Increment a counter that does not exist yet:
+
+\`floci redis redis-floci-lab INCR counter:visits\`
+
+\`INCR\` on a missing key treats it as 0, increments atomically, and returns the new value: \`1\`. Atomic matters — two callers incrementing at once cannot both read 0 and both write 1, the lost-update bug a hand-rolled \`GET\` + \`SET\` counter has.`,
+        hint: 'One verb, one key: `INCR counter:visits`. The missing key starts at 0.',
+        task: { kind: 'cli', placeholder: 'floci redis redis-floci-lab INCR counter:visits' },
+        check: {
+          type: 'redisKey',
+          cache: 'redis-floci-lab',
+          key: 'counter:visits',
+          valueEquals: '1',
+          label: 'counter:visits is 1 after the first INCR'
+        },
+        after: 'First visit counted: counter:visits is 1.'
+      },
+      {
+        id: 'redis-incr-second',
+        title: 'Count a second visit',
+        text: `Increment the same counter again:
+
+\`floci redis redis-floci-lab INCR counter:visits\`
+
+Now it returns \`2\` — the same key, incremented in place. That is why counters like this live in Redis: \`INCR\` is one atomic step on the server, so concurrent increments never overwrite each other.`,
+        hint: 'Same command as the last step; the stored value moves 1 → 2.',
+        task: { kind: 'cli', placeholder: 'floci redis redis-floci-lab INCR counter:visits' },
+        check: {
+          type: 'redisKey',
+          cache: 'redis-floci-lab',
+          key: 'counter:visits',
+          valueEquals: '2',
+          label: 'counter:visits is 2 after the second INCR'
+        },
+        after: 'Second visit counted: counter:visits is 2.'
+      },
+      {
+        id: 'redis-hset-user',
+        title: 'Store a hash of fields',
+        text: `Store a user profile as a hash:
+
+\`floci redis redis-floci-lab HSET user:1 name "Ada" city "Berlin"\`
+
+A hash is a small map under one key: the field/value pairs \`name=Ada\` and \`city=Berlin\` live together at \`user:1\`, updatable field by field (\`HGET user:1 city\`, \`HGETALL user:1\` in real Redis) without rewriting the whole value — handy for profiles and session-shaped records.`,
+        hint: 'Pairs follow the key: field `name`, value `"Ada"`, field `city`, value `"Berlin"`.',
+        task: { kind: 'cli', placeholder: 'floci redis redis-floci-lab HSET user:1 name "Ada" city "Berlin"' },
+        check: {
+          type: 'redisKey',
+          cache: 'redis-floci-lab',
+          key: 'user:1',
+          exists: true,
+          keyType: 'hash',
+          label: 'user:1 is a hash key'
+        },
+        after: 'Ada\'s profile stored as a hash at user:1.'
+      },
+      {
+        id: 'redis-lpush-job',
+        title: 'Push onto a list',
+        text: `Push a job onto a list:
+
+\`floci redis redis-floci-lab LPUSH queue:jobs "job-1"\`
+
+\`LPUSH\` adds at the head (left) of the list. Lists double as simple queues — \`LPUSH\`/\`RPUSH\` enqueue, \`LRANGE\` inspects — though for durable, multi-consumer delivery you would graduate to Service Bus (see that lesson). Here the key's type is what matters: \`queue:jobs\` is now a list.`,
+        hint: 'Push verb, list key, quoted job name: `LPUSH queue:jobs "job-1"`.',
+        task: { kind: 'cli', placeholder: 'floci redis redis-floci-lab LPUSH queue:jobs "job-1"' },
+        check: {
+          type: 'redisKey',
+          cache: 'redis-floci-lab',
+          key: 'queue:jobs',
+          exists: true,
+          keyType: 'list',
+          label: 'queue:jobs is a list key'
+        },
+        after: 'job-1 pushed. queue:jobs is a list.'
+      },
+      {
+        id: 'redis-ttl-session',
+        title: 'Check the TTL counting down',
+        text: `Ask how long the session has left:
+
+\`floci redis redis-floci-lab TTL session:42\`
+
+\`TTL\` returns the seconds remaining — roughly 300, a little less by now, since the clock started at the \`SET\`. (\`-1\` means the key persists with no expiry, \`-2\` that it is missing; expiry is lazy here, so a passed key disappears on the next access rather than on the tick.) Like the earlier \`GET\`, \`TTL\` is a read: the session key still exists afterwards.`,
+        hint: 'Cache, verb, key: `TTL session:42`. Expect a number near 300, not exactly 300.',
+        task: { kind: 'cli', placeholder: 'floci redis redis-floci-lab TTL session:42' },
+        check: {
+          type: 'redisKey',
+          cache: 'redis-floci-lab',
+          key: 'session:42',
+          exists: true,
+          label: 'session:42 still exists (the TTL read changed nothing)'
+        },
+        after: 'TTL reported the remaining seconds. The session is still alive and counting down.'
+      },
+      {
+        id: 'redis-wrap',
+        title: 'Cache-aside, and when not to',
+        info: true,
+        text: `Recap the pattern this lesson was quietly running: the app checks Redis first; on a miss it loads from the system of record (the Azure SQL lesson before this one) and \`SET\`s the answer back with a TTL. Sessions, counters (\`INCR\`), profiles (hashes), and small queues (lists) are all the same shape — fast, typed, disposable.
+
+When **not** to reach for Redis:
+
+- It is the only copy of data you cannot lose — memory is evictable (LRU under pressure drops keys) and, without persistence configured, a restart empties the cache
+- The query needs joins, constraints, or transactions — that is SQL's job; Redis has no \`WHERE\`
+- The working set dwarfs RAM: you would pay for memory as a database, the most expensive seat in the house
+
+Rule of thumb: Redis in front of a real store, holding values you can always rebuild. The moment losing a key loses data, the key belongs in SQL or Cosmos — and Redis keeps a copy.`
+      }
+    ]
   }
 ];

@@ -15,10 +15,13 @@ import {
   CosmosItem,
   Deployment,
   EhEvent,
+  RedisCache,
+  RedisKey,
   SbMessage,
   StorageTable,
   TableEntity,
 } from '../../core/models';
+import { SqlExecResponse } from '../../core/api.service';
 import { WorkspaceUi } from '../../core/workspace-ui.service';
 import { IconComponent } from '../icon/icon.component';
 import { StatusPillComponent } from '../status-pill/status-pill.component';
@@ -1250,6 +1253,318 @@ function runtimeFor(stack: string): string {
           }
         </section>
 
+        <!-- ------------------------------------------------------ azure sql -->
+        <section class="card pad" aria-label="Azure SQL">
+          <div class="card-head">
+            <span class="section-label"><app-icon name="terminal" /> Azure SQL</span>
+            <span class="badge accent mono">{{ state.sql.server }}</span>
+            <span class="badge mono">{{ state.sql.databases.length }} database(s)</span>
+          </div>
+          <form class="inline-form first-form" (submit)="createSqlDb($event)">
+            <label class="field grow">
+              <span class="field-label">Database name</span>
+              <input
+                class="input mono"
+                type="text"
+                placeholder="shop"
+                autocomplete="off"
+                [value]="newSqlDbName()"
+                (input)="onNewSqlDbName($event)"
+              />
+            </label>
+            <button class="btn small" type="submit" [disabled]="store.busy() || !newSqlDbName().trim()">
+              <app-icon name="plus" /> Create database
+            </button>
+          </form>
+          @if (state.sql.databases.length === 0) {
+            <p class="callout info small-callout">
+              No databases yet — create one above, then run T-SQL below
+              (<code class="mono">CREATE TABLE</code>, <code class="mono">INSERT</code>,
+              <code class="mono">SELECT</code> …).
+            </p>
+          } @else {
+            @for (db of state.sql.databases; track db.name) {
+              <div class="entity-box">
+                <div class="row wrap-gap">
+                  <strong class="mono">{{ db.name }}</strong>
+                  <span class="badge mono">{{ db.tables.length }} table(s)</span>
+                </div>
+                @if (db.tables.length === 0) {
+                  <p class="muted tiny hint-line">
+                    No tables in this database yet — <code class="mono">CREATE TABLE …</code> via the SQL box below.
+                  </p>
+                } @else {
+                  @for (table of db.tables; track table.name) {
+                    <button
+                      type="button"
+                      class="app-row sql-table-row"
+                      [class.is-selected]="isSelectedSqlTable(db.name, table.name)"
+                      [attr.aria-pressed]="isSelectedSqlTable(db.name, table.name) + ''"
+                      (click)="selectSqlTable(db.name, table.name)"
+                    >
+                      <app-icon name="list" />
+                      <span class="mono app-name sql-table-name" [title]="table.name">{{ table.name }}</span>
+                      <span class="badge mono">{{ table.columns.length }} col(s)</span>
+                      <span class="badge mono">{{ table.rows.length }} row(s)</span>
+                    </button>
+                    @if (isSelectedSqlTable(db.name, table.name)) {
+                      <div class="sub-box">
+                        <div class="row wrap-gap">
+                          <span class="section-label sub-label-inline"><app-icon name="layers" /> {{ table.name }}</span>
+                          <span class="badge mono">{{ table.rows.length }} row(s)</span>
+                        </div>
+                        @if (table.columns.length > 0) {
+                          <div class="schema-chips" aria-label="Schema">
+                            @for (column of table.columns; track column.name) {
+                              <span class="badge mono">{{ column.name }}:{{ column.type }}</span>
+                            }
+                          </div>
+                        }
+                        @if (table.rows.length === 0) {
+                          <p class="muted tiny hint-line">No rows yet.</p>
+                        } @else {
+                          <div class="sql-grid-wrap">
+                            <table class="sql-grid" [attr.aria-label]="'Rows in ' + table.name">
+                              <thead>
+                                <tr>
+                                  @for (column of table.columns; track column.name) {
+                                    <th class="mono">{{ column.name }}</th>
+                                  }
+                                </tr>
+                              </thead>
+                              <tbody>
+                                @for (row of table.rows; track $index) {
+                                  <tr>
+                                    @for (column of table.columns; track column.name) {
+                                      <td class="mono" [title]="row.values[column.name] ?? ''">{{ row.values[column.name] ?? '' }}</td>
+                                    }
+                                  </tr>
+                                }
+                              </tbody>
+                            </table>
+                          </div>
+                        }
+                      </div>
+                    }
+                  }
+                }
+              </div>
+            }
+
+            <hr class="sep" />
+            <p class="section-label sub-label"><app-icon name="terminal" /> Run SQL</p>
+            <form (submit)="runSqlExec($event)">
+              <div class="inline-form sql-exec-form">
+                <label class="field grow">
+                  <span class="field-label">Database</span>
+                  <select class="select mono" [value]="sqlExecDbEffective()" (change)="onSqlExecDb($event)">
+                    @for (db of state.sql.databases; track db.name) {
+                      <option [value]="db.name">{{ db.name }}</option>
+                    }
+                  </select>
+                </label>
+              </div>
+              <label class="field sql-text-field">
+                <span class="field-label">SQL (one statement)</span>
+                <textarea
+                  class="textarea mono"
+                  rows="4"
+                  placeholder="CREATE TABLE products (id INT, name VARCHAR(100)); INSERT INTO products VALUES (1, 'Widget'); SELECT * FROM products"
+                  [value]="sqlText()"
+                  (input)="onSqlText($event)"
+                ></textarea>
+              </label>
+              <div class="row wrap-gap sql-run-row">
+                <button
+                  class="btn primary small"
+                  type="submit"
+                  [disabled]="store.busy() || !sqlText().trim() || !sqlExecDbEffective()"
+                >
+                  <app-icon name="play" /> Run SQL
+                </button>
+                <span class="muted tiny">CREATE TABLE … · INSERT INTO … VALUES … · SELECT * FROM … WHERE …</span>
+              </div>
+            </form>
+            @if (sqlError()) {
+              <p class="callout bad small-callout" role="alert">
+                <app-icon name="alert" /> <span class="mono">{{ sqlError() }}</span>
+              </p>
+            } @else if (sqlResult(); as res) {
+              @if (res.columns; as columns) {
+                @if (res.rows; as rows) {
+                  <p class="section-label sub-label">
+                    <app-icon name="list" /> Result
+                    <span class="badge mono">{{ rows.length }} row(s)</span>
+                  </p>
+                  <div class="sql-grid-wrap">
+                    <table class="sql-grid" aria-label="SQL result">
+                      <thead>
+                        <tr>
+                          @for (column of columns; track column) {
+                            <th class="mono">{{ column }}</th>
+                          }
+                        </tr>
+                      </thead>
+                      <tbody>
+                        @for (row of rows; track $index) {
+                          <tr>
+                            @for (column of columns; track column) {
+                              <td class="mono" [title]="row[column] ?? ''">{{ row[column] ?? '' }}</td>
+                            }
+                          </tr>
+                        }
+                      </tbody>
+                    </table>
+                  </div>
+                  @if (rows.length === 0) {
+                    <p class="muted tiny hint-line">Query returned no rows.</p>
+                  }
+                } @else {
+                  <p class="callout good small-callout">
+                    <app-icon name="check" /> <span class="mono">{{ res.affected }} row(s) affected</span>
+                  </p>
+                }
+              } @else {
+                <p class="callout good small-callout">
+                  <app-icon name="check" /> <span class="mono">{{ res.affected }} row(s) affected</span>
+                </p>
+              }
+            }
+          }
+        </section>
+
+        <!-- ------------------------------------------------------ redis -->
+        <section class="card pad" aria-label="Azure Cache for Redis">
+          <div class="card-head">
+            <span class="section-label"><app-icon name="key" /> Azure Cache for Redis</span>
+            <span class="badge mono">{{ state.caches.length }} cache(s)</span>
+          </div>
+          <form class="inline-form first-form" (submit)="createRedisCache($event)">
+            <label class="field grow">
+              <span class="field-label">Cache name</span>
+              <input
+                class="input mono"
+                type="text"
+                placeholder="session-cache"
+                autocomplete="off"
+                [value]="newRedisCacheName()"
+                (input)="onNewRedisCacheName($event)"
+              />
+            </label>
+            <button class="btn small" type="submit" [disabled]="store.busy() || !newRedisCacheName().trim()">
+              <app-icon name="plus" /> Create cache
+            </button>
+          </form>
+          @if (state.caches.length === 0) {
+            <p class="callout info small-callout">No caches yet — create one above.</p>
+          } @else if (selectedRedisCache(); as cache) {
+            <div class="inline-form">
+              <label class="field grow">
+                <span class="field-label">Cache</span>
+                <select class="select mono" [value]="cache.name" (change)="onRedisCacheSelect($event)">
+                  @for (c of state.caches; track c.name) {
+                    <option [value]="c.name">{{ c.name }}</option>
+                  }
+                </select>
+              </label>
+              <span class="badge mono">{{ cache.keys.length }} key(s)</span>
+            </div>
+
+            <div class="entity-box">
+              <div class="row wrap-gap">
+                <strong class="mono">{{ cache.name }}</strong>
+                <span class="badge mono">{{ cache.keys.length }} key(s)</span>
+              </div>
+              @if (cache.keys.length === 0) {
+                <p class="muted tiny hint-line">
+                  No keys yet — try <code class="mono">SET session:42 "abc" EX 60</code> below.
+                </p>
+              } @else {
+                <div class="data-table" role="table" [attr.aria-label]="'Keys in ' + cache.name">
+                  <div class="data-row redis-row data-head" role="row">
+                    <span>Key</span><span>Type</span><span>TTL</span><span>Value</span><span></span>
+                  </div>
+                  @for (entry of cache.keys; track entry.key) {
+                    <div class="data-row redis-row" role="row">
+                      <span class="mono trunc" [title]="entry.key">{{ entry.key }}</span>
+                      <span><span class="badge mono">{{ entry.type }}</span></span>
+                      <span class="mono" [title]="entry.expiresAtUtc ?? 'persist'">{{ redisTtlLabel(entry) }}</span>
+                      <span class="mono muted trunc" [title]="redisValuePreview(entry)">{{ redisValuePreview(entry) }}</span>
+                      <button
+                        class="icon-btn small-icon"
+                        type="button"
+                        [disabled]="store.busy()"
+                        [attr.aria-label]="'Delete key ' + entry.key"
+                        [title]="'DEL ' + entry.key"
+                        (click)="deleteRedisKey(cache.name, entry.key)"
+                      >
+                        <app-icon name="x" />
+                      </button>
+                    </div>
+                  }
+                </div>
+              }
+            </div>
+
+            <hr class="sep" />
+            <p class="section-label sub-label"><app-icon name="terminal" /> Redis commands</p>
+            <div class="quick-chips" role="group" aria-label="Quick Redis commands">
+              <button class="btn ghost small mono" type="button" [disabled]="store.busy()" (click)="quickRedis('PING')">
+                PING
+              </button>
+              <button class="btn ghost small mono" type="button" [disabled]="store.busy()" (click)="quickRedis('KEYS *')">
+                KEYS *
+              </button>
+              <button class="btn ghost small mono" type="button" [disabled]="store.busy()" (click)="quickRedis('FLUSHDB')">
+                FLUSHDB
+              </button>
+            </div>
+            @if (redisFlushArmed()) {
+              <p class="callout warn small-callout">
+                <app-icon name="alert" /> <strong>Flush all keys in '{{ cache.name }}'?</strong>
+                This deletes every key in this cache.
+                <span class="row wrap-gap flush-actions">
+                  <button class="btn small" type="button" [disabled]="store.busy()" (click)="confirmFlushRedis(cache.name)">
+                    <app-icon name="trash" /> Flush FLUSHDB
+                  </button>
+                  <button class="btn ghost small" type="button" (click)="cancelFlushRedis()">
+                    <app-icon name="x" /> Cancel
+                  </button>
+                </span>
+              </p>
+            }
+            <form class="inline-form" (submit)="runRedisForm($event)">
+              <label class="field grow">
+                <span class="field-label">Command</span>
+                <input
+                  class="input mono"
+                  type="text"
+                  placeholder='SET session:42 "abc" EX 60'
+                  autocomplete="off"
+                  [value]="redisCommand()"
+                  (input)="onRedisCommand($event)"
+                />
+              </label>
+              <button class="btn primary small" type="submit" [disabled]="store.busy() || !redisCommand().trim()">
+                <app-icon name="play" /> Run
+              </button>
+            </form>
+            @if (redisResult(); as resultLine) {
+              <p class="callout small-callout" [class.bad]="resultLine.error" [class.good]="!resultLine.error">
+                <span class="mono">{{ resultLine.text }}</span>
+              </p>
+            }
+            @if (redisTranscript().length > 0) {
+              <p class="section-label sub-label"><app-icon name="list" /> Recent results</p>
+              <ul class="plain-list redis-transcript">
+                @for (line of redisTranscript(); track $index) {
+                  <li class="mono tiny trunc" [title]="line">{{ line }}</li>
+                }
+              </ul>
+            }
+          }
+        </section>
+
         <!-- ------------------------------------------------------ key vault -->
         <section class="card pad" aria-label="Key Vault">
           <div class="card-head">
@@ -1490,6 +1805,21 @@ function runtimeFor(stack: string): string {
       .upload-form .grow { flex: 1 1 160px; }
       .perm-group { display: inline-flex; gap: 8px; align-items: center; flex-wrap: wrap; }
       .perm-check { display: inline-flex; gap: 5px; align-items: center; font-size: 12px; color: var(--text-soft); cursor: pointer; }
+      .sql-table-row { margin-top: 0; }
+      .sub-label-inline { display: inline-flex; align-items: center; gap: 6px; margin: 0; }
+      .schema-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+      .sql-grid-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: var(--radius-sm); min-width: 0; }
+      .sql-grid { border-collapse: collapse; width: 100%; font-size: 12px; }
+      .sql-grid th, .sql-grid td { padding: 6px 9px; text-align: left; border-top: 1px solid var(--line); white-space: nowrap; }
+      .sql-grid thead th { border-top: 0; font-size: 9.5px; font-weight: 700; letter-spacing: 0.11em; text-transform: uppercase; color: var(--muted-2); }
+      .sql-grid tbody tr:first-child td { border-top-color: var(--line-strong); }
+      .sql-exec-form { margin-top: 0; }
+      .sql-text-field { display: flex; flex-direction: column; gap: 5px; margin-top: 10px; }
+      .sql-run-row { margin-top: 10px; align-items: center; }
+      .redis-row { grid-template-columns: minmax(110px, 1.3fr) 72px 62px minmax(120px, 2fr) auto; }
+      .quick-chips { display: flex; gap: 7px; flex-wrap: wrap; }
+      .flush-actions { margin-top: 8px; }
+      .redis-transcript li { padding: 3px 0; color: var(--muted); }
       @media (max-width: 620px) {
         .kv-grid, .slot-grid { grid-template-columns: 1fr; }
         .settings-row { grid-template-columns: minmax(0, 1fr) auto; }
@@ -1498,6 +1828,8 @@ function runtimeFor(stack: string): string {
         .data-row > :nth-child(3), .data-row > :nth-child(4) { display: none; }
         .kv-row { grid-template-columns: minmax(0, 1.2fr) 52px auto; }
         .kv-row > :nth-child(2) { display: none; }
+        .redis-row { grid-template-columns: minmax(0, 1.3fr) 62px auto; }
+        .redis-row > :nth-child(2), .redis-row > :nth-child(3) { display: none; }
       }
     `,
   ],
@@ -1581,6 +1913,41 @@ export class ResourceExplorerComponent {
   protected readonly tableUpsertProps = signal<Record<string, string>>({});
   protected readonly tableFilterInputs = signal<Record<string, string>>({});
   protected readonly tableAppliedFilters = signal<Record<string, string>>({});
+
+  /* Azure SQL (§9) */
+  protected readonly newSqlDbName = signal('');
+  protected readonly selectedSqlTableKey = signal('');
+  protected readonly sqlExecDb = signal('');
+  protected readonly sqlText = signal('');
+  protected readonly sqlResult = signal<SqlExecResponse | null>(null);
+  protected readonly sqlError = signal('');
+
+  /** Db for the SQL box: explicit selection, else the db of the selected
+   *  table, else the first database. */
+  protected readonly sqlExecDbEffective = computed(() => {
+    const dbs = this.store.state()?.sql?.databases ?? [];
+    if (dbs.length === 0) return '';
+    const manual = this.sqlExecDb();
+    if (manual && dbs.some((d) => d.name === manual)) return manual;
+    const selectedDb = this.selectedSqlTableKey().split('::')[0];
+    if (selectedDb && dbs.some((d) => d.name === selectedDb)) return selectedDb;
+    return dbs[0]?.name ?? '';
+  });
+
+  /* Azure Cache for Redis (§9) */
+  protected readonly newRedisCacheName = signal('');
+  protected readonly redisCacheSelection = signal('');
+  protected readonly redisCommand = signal('');
+  protected readonly redisResult = signal<{ text: string; error: boolean } | null>(null);
+  protected readonly redisTranscript = signal<string[]>([]);
+  protected readonly redisFlushArmed = signal(false);
+
+  protected readonly selectedRedisCache = computed<RedisCache | null>(() => {
+    const caches = this.store.state()?.caches ?? [];
+    if (caches.length === 0) return null;
+    const wanted = this.redisCacheSelection();
+    return caches.find((c) => c.name === wanted) ?? caches[0] ?? null;
+  });
 
   private syncedAppName = '';
 
@@ -1847,6 +2214,42 @@ export class ResourceExplorerComponent {
     return props;
   }
 
+  /* Azure SQL + Redis helpers (§9) */
+  protected sqlKey(db: string, table: string): string {
+    return `${db}::${table}`;
+  }
+
+  protected isSelectedSqlTable(db: string, table: string): boolean {
+    return this.selectedSqlTableKey() === this.sqlKey(db, table);
+  }
+
+  protected redisTtlLabel(entry: RedisKey): string {
+    if (!entry.expiresAtUtc) return 'persist';
+    const ms = new Date(entry.expiresAtUtc).getTime() - Date.now();
+    if (!Number.isFinite(ms)) return 'persist';
+    return `${Math.max(0, Math.round(ms / 1000))}s`;
+  }
+
+  protected redisValuePreview(entry: RedisKey): string {
+    switch (entry.type) {
+      case 'hash': {
+        const pairs = Object.entries(entry.hashValue ?? {}).map(([field, value]) => `${field}=${value}`);
+        return this.truncateText(pairs.length > 0 ? pairs.join(' · ') : '(empty hash)', 64);
+      }
+      case 'list':
+        return this.truncateText(`[${(entry.listValue ?? []).join(', ')}]`, 64);
+      case 'set':
+        return this.truncateText(`{${(entry.setValue ?? []).join(', ')}}`, 64);
+      case 'string':
+      default:
+        return this.truncateText(entry.stringValue ?? '', 48);
+    }
+  }
+
+  private truncateText(text: string, max: number): string {
+    return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+  }
+
   /* -------------------------------------------------------------- inputs */
 
   protected onNewName(event: Event): void {
@@ -2026,6 +2429,36 @@ export class ResourceExplorerComponent {
 
   protected onTableFilter(table: string, event: Event): void {
     this.setText(this.tableFilterInputs, table, this.inputValue(event));
+  }
+
+  protected onNewSqlDbName(event: Event): void {
+    this.newSqlDbName.set(this.inputValue(event));
+  }
+
+  protected onSqlExecDb(event: Event): void {
+    this.sqlExecDb.set((event.target as HTMLSelectElement).value);
+  }
+
+  protected onSqlText(event: Event): void {
+    this.sqlText.set((event.target as HTMLTextAreaElement).value);
+  }
+
+  protected selectSqlTable(db: string, table: string): void {
+    this.selectedSqlTableKey.set(this.sqlKey(db, table));
+    this.sqlExecDb.set(db);
+  }
+
+  protected onNewRedisCacheName(event: Event): void {
+    this.newRedisCacheName.set(this.inputValue(event));
+  }
+
+  protected onRedisCacheSelect(event: Event): void {
+    this.redisCacheSelection.set((event.target as HTMLSelectElement).value);
+    this.redisFlushArmed.set(false);
+  }
+
+  protected onRedisCommand(event: Event): void {
+    this.redisCommand.set(this.inputValue(event));
   }
 
   /* -------------------------------------------------------------- actions */
@@ -2516,5 +2949,118 @@ export class ResourceExplorerComponent {
    *  entity) — no API call; the table re-renders from the applied signal. */
   protected applyTableFilter(table: string): void {
     this.setText(this.tableAppliedFilters, table, this.tableFilterFor(table).trim());
+  }
+
+  /* ------------------------------------------------------ azure sql + redis */
+
+  protected async createSqlDb(event: Event): Promise<void> {
+    event.preventDefault();
+    const name = this.newSqlDbName().trim();
+    if (!name || this.store.busy()) return;
+    try {
+      await this.store.sqlCreateDb(name);
+      this.newSqlDbName.set('');
+      this.sqlExecDb.set(name);
+    } catch {
+      /* LabStore already logged + toasted the failure. */
+    }
+  }
+
+  protected async runSqlExec(event: Event): Promise<void> {
+    event.preventDefault();
+    const db = this.sqlExecDbEffective();
+    const sql = this.sqlText().trim();
+    if (!db || !sql || this.store.busy()) return;
+    this.sqlError.set('');
+    this.sqlResult.set(null);
+    try {
+      const res = await this.store.sqlExec(db, sql);
+      this.sqlResult.set(res);
+    } catch (err) {
+      /* LabStore already logged + toasted the failure; also show it inline. */
+      this.sqlResult.set(null);
+      this.sqlError.set(err instanceof Error ? err.message : 'SQL execution failed.');
+    }
+  }
+
+  protected async createRedisCache(event: Event): Promise<void> {
+    event.preventDefault();
+    const name = this.newRedisCacheName().trim();
+    if (!name || this.store.busy()) return;
+    try {
+      await this.store.redisCreateCache(name);
+      this.newRedisCacheName.set('');
+      this.redisCacheSelection.set(name);
+    } catch {
+      /* LabStore already logged + toasted the failure. */
+    }
+  }
+
+  /** Shared Redis runner: updates the result line + ~5-entry transcript.
+   *  Returns true on success (HTTP result) so the form can clear its draft. */
+  private async executeRedisCommand(cache: string, command: string): Promise<boolean> {
+    const trimmed = command.trim();
+    if (!trimmed || this.store.busy()) return false;
+    try {
+      const result = await this.store.redisExec(cache, trimmed);
+      this.redisResult.set({ text: result, error: false });
+      this.redisTranscript.update((lines) => [`${trimmed} → ${result}`, ...lines].slice(0, 5));
+      this.redisFlushArmed.set(false);
+      return true;
+    } catch (err) {
+      /* LabStore already logged + toasted the failure; also show it inline. */
+      const message = err instanceof Error ? err.message : 'Redis command failed.';
+      this.redisResult.set({ text: message, error: true });
+      this.redisTranscript.update((lines) => [`${trimmed} → ${message}`, ...lines].slice(0, 5));
+      this.redisFlushArmed.set(false);
+      return false;
+    }
+  }
+
+  protected async runRedisForm(event: Event): Promise<void> {
+    event.preventDefault();
+    const cache = this.selectedRedisCache()?.name;
+    const command = this.redisCommand().trim();
+    if (!cache || !command || this.store.busy()) return;
+    /* FLUSHDB via the box follows the same two-step confirm as the chip. */
+    if (/^FLUSHDB\b/i.test(command) && !this.redisFlushArmed()) {
+      this.redisFlushArmed.set(true);
+      this.redisResult.set({
+        text: `FLUSHDB will delete all keys in '${cache}'. Confirm below to continue.`,
+        error: false,
+      });
+      return;
+    }
+    const ok = await this.executeRedisCommand(cache, command);
+    if (ok) this.redisCommand.set('');
+  }
+
+  protected async quickRedis(command: string): Promise<void> {
+    const cache = this.selectedRedisCache()?.name;
+    if (!cache || this.store.busy()) return;
+    if (command === 'FLUSHDB') {
+      this.redisFlushArmed.set(true);
+      this.redisResult.set({
+        text: `FLUSHDB will delete all keys in '${cache}'. Confirm below to continue.`,
+        error: false,
+      });
+      return;
+    }
+    await this.executeRedisCommand(cache, command);
+  }
+
+  protected async confirmFlushRedis(cache: string): Promise<void> {
+    if (this.store.busy()) return;
+    this.redisFlushArmed.set(false);
+    await this.executeRedisCommand(cache, 'FLUSHDB');
+  }
+
+  protected cancelFlushRedis(): void {
+    this.redisFlushArmed.set(false);
+  }
+
+  protected async deleteRedisKey(cache: string, key: string): Promise<void> {
+    if (this.store.busy()) return;
+    await this.executeRedisCommand(cache, `DEL ${key}`);
   }
 }

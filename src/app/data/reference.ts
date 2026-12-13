@@ -358,6 +358,45 @@ Assign one, then grant RBAC or vault access policies to the principal instead of
 - Revisions and versions: publish a new API shape without breaking current callers
 
 Reach for it when several consumers share an API and you need cross-cutting rules in one place — not for a single internal function call.`
+      },
+      {
+        id: 'azure-sql',
+        title: 'Azure SQL',
+        icon: 'list',
+        summary: 'Managed relational T-SQL: DTU vs vCore vs Hyperscale, and SQL vs Postgres/MySQL in Azure.',
+        body: `Azure SQL is Microsoft's managed relational database (server \`sql-floci-lab\` in this lab): normalized tables, T-SQL, transactions, joins, and constraints — the system of record for most business apps.
+
+- **DTU tiers**: one bundled number for compute, storage, and IO. Simple to pick, coarse to tune
+- **vCore tiers**: size CPU and memory separately from storage; granular, and cheaper with Azure Hybrid Benefit
+- **Hyperscale**: compute and storage scale separately, with fast backups/clones and read replicas for reporting offload
+
+Azure SQL vs the open-source engines in Azure: pick SQL for T-SQL compatibility, SQL Server tooling, and EF Core's first-class provider. Pick **Azure Database for PostgreSQL** for the Postgres ecosystem and extensions, or **for MySQL** for existing MySQL estates — same managed idea, different dialect and community.
+
+In this lab:
+
+floci sql exec "CREATE DATABASE appdb"
+floci sql exec "SELECT id, name FROM employees WHERE city = 'Berlin'" --db appdb
+
+EF Core maps \`DbContext\`/\`DbSet\` types to tables and translates LINQ to T-SQL; migrations evolve the schema.`
+      },
+      {
+        id: 'redis',
+        title: 'Redis & Azure Cache for Redis',
+        icon: 'key',
+        summary: 'Managed Redis: Azure Cache vs Managed Redis, persistence, clustering, and when a cache is not a database.',
+        body: `Azure Cache for Redis puts managed Redis in front of your real store: in-memory strings, hashes, lists, and sets with TTLs, served sub-millisecond. The classic service is tiered (Basic/Standard/Premium — Premium adds persistence, clustering, and zone redundancy); **Azure Managed Redis** is the newer fully managed successor.
+
+- **Use cases**: cache-aside in front of SQL/Cosmos, sessions, \`INCR\` counters and rate limits, leaderboards, small lists/queues
+- **Persistence** (Premium/Managed): RDB snapshots and/or AOF, so a restart is not a cold cache — a basic cache can lose keys on restart or failover
+- **Clustering**: Redis Cluster shards keys across nodes so one cache scales past a single node's RAM; replicas per shard cover node loss
+- **Eviction**: at \`maxmemory\`, keys are evicted by policy (e.g. \`allkeys-lru\`) — fine for rebuildable data, never for your only copy
+
+In this lab (cache \`redis-floci-lab\`, seeded empty):
+
+floci redis redis-floci-lab SET session:42 "abc123" EX 300
+floci redis redis-floci-lab INCR counter:visits
+
+TTL expiry is lazy here; \`GET\` on a missing key returns \`(nil)\`, and the wrong type returns \`WRONGTYPE\`.`
       }
     ]
   }

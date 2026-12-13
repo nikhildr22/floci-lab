@@ -256,6 +256,48 @@ export interface StorageTable {
   entities: TableEntity[];
 }
 
+export interface SqlColumn {
+  name: string;
+  type: string;
+}
+
+export interface SqlRow {
+  /** Column values stored as normalized strings (numbers/bools stringified). */
+  values: Record<string, string>;
+}
+
+export interface SqlTable {
+  name: string;
+  columns: SqlColumn[];
+  rows: SqlRow[];
+}
+
+export interface SqlDb {
+  name: string;
+  tables: SqlTable[];
+}
+
+export interface SqlInfo {
+  server: string;
+  databases: SqlDb[];
+}
+
+export interface RedisKey {
+  key: string;
+  type: 'string' | 'hash' | 'list' | 'set';
+  stringValue?: string | null;
+  hashValue?: Record<string, string> | null;
+  listValue?: string[] | null;
+  setValue?: string[] | null;
+  /** ISO timestamp; lazily expired on read. Null = persists. */
+  expiresAtUtc?: string | null;
+}
+
+export interface RedisCache {
+  name: string;
+  keys: RedisKey[];
+}
+
 export interface LabState {
   account: string;
   endpoint: string;
@@ -278,6 +320,9 @@ export interface LabState {
   /** Simulated Cosmos DB (SQL API) + Table Storage (SPEC §8). */
   cosmos: CosmosInfo;
   tables: StorageTable[];
+  /** Simulated Azure SQL + Azure Cache for Redis (SPEC §9). */
+  sql: SqlInfo;
+  caches: RedisCache[];
 }
 
 export interface InvokeResult {
@@ -481,6 +526,41 @@ export interface TableEntityCheck extends BaseCheck {
   minCount?: number;
 }
 
+export interface SqlDbCheck extends BaseCheck {
+  type: 'sqlDb';
+  name: string;
+}
+
+export interface SqlTableCheck extends BaseCheck {
+  type: 'sqlTable';
+  db: string;
+  name: string;
+}
+
+export interface SqlRowsCheck extends BaseCheck {
+  type: 'sqlRows';
+  db: string;
+  table: string;
+  minCount?: number;
+  exists?: boolean;
+}
+
+export interface RedisKeyCheck extends BaseCheck {
+  type: 'redisKey';
+  cache?: string;
+  key: string;
+  exists?: boolean;
+  /** Redis value type: 'string' | 'hash' | 'list' | 'set'. (Named keyType — `type` is the discriminator.) */
+  keyType?: string;
+  valueEquals?: string;
+}
+
+export interface RedisKeysCheck extends BaseCheck {
+  type: 'redisKeys';
+  cache?: string;
+  minCount?: number;
+}
+
 export type Check =
   | AppExistsCheck
   | SettingCheck
@@ -504,7 +584,12 @@ export type Check =
   | CosmosContainerCheck
   | CosmosItemCheck
   | TableCheck
-  | TableEntityCheck;
+  | TableEntityCheck
+  | SqlDbCheck
+  | SqlTableCheck
+  | SqlRowsCheck
+  | RedisKeyCheck
+  | RedisKeysCheck;
 
 /* ------------------------------------------------------------------ setup */
 
@@ -701,6 +786,30 @@ export interface SeedTableEntityOp {
   properties?: Record<string, string>;
 }
 
+export interface CreateSqlDbOp {
+  op: 'createSqlDb';
+  name: string;
+}
+
+export interface CreateSqlTableOp {
+  op: 'createSqlTable';
+  db: string;
+  name: string;
+  columns: SqlColumn[];
+}
+
+export interface SeedSqlRowOp {
+  op: 'seedSqlRow';
+  db: string;
+  table: string;
+  row: Record<string, string>;
+}
+
+export interface CreateRedisCacheOp {
+  op: 'createRedisCache';
+  name: string;
+}
+
 export type SetupOp =
   | ResetOp
   | CreateAppOp
@@ -729,7 +838,11 @@ export type SetupOp =
   | CreateCosmosContainerOp
   | SeedCosmosItemOp
   | CreateTableOp
-  | SeedTableEntityOp;
+  | SeedTableEntityOp
+  | CreateSqlDbOp
+  | CreateSqlTableOp
+  | SeedSqlRowOp
+  | CreateRedisCacheOp;
 
 export interface AppDraft {
   name: string;

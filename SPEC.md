@@ -551,3 +551,47 @@ Ops: `createCosmosDb`, `createCosmosContainer`, `seedCosmosItem`, `createTable`,
 `GET /api/tables/{t}/entities/{rk}?partitionKey=` → `{entity}`; `DELETE …/entities/{rk}?partitionKey=`;
 `GET /api/tables/{t}/entities?partitionKey=` → `{entities}`.
 409 conflict / 412 etag mismatch / 404 missing use the standard `{error}` envelope.
+
+---
+
+## 9. Simulated Azure SQL + Azure Cache for Redis
+
+### 9.1 Azure SQL (embedded T-SQL subset engine)
+Server `sql-floci-lab`; databases `{name, tables[]}`; table `{name, columns[{name,type}], rows[]}`;
+row values are normalized strings. `POST /api/sql/dbs/{db}/exec {sql}` (and CLI
+`floci sql exec "<sql>" --db <name>`, `--db` optional = first database) parses ONE statement:
+
+- `CREATE DATABASE <name>` / `DROP TABLE <name>`
+- `CREATE TABLE <name> (<col> <TYPE>, ...)` — types stored verbatim (INT, VARCHAR(100), …)
+- `INSERT INTO <t> [(cols)] VALUES (<lit>, ...)` — positional or named; missing cols = ''
+- `SELECT *|<cols> FROM <t> [WHERE <col> = <lit> [AND ...]] [ORDER BY <col>]`
+- `UPDATE <t> SET <col>=<lit> [, ...] WHERE <col> = <lit> [AND ...]`
+- `DELETE FROM <t> [WHERE ...]`
+
+Keywords case-insensitive; identifiers bare or [bracketed]; literals: 'strings' ('' escape),
+numbers, NULL. Unknown table/column or syntax errors → 400 with a T-SQL-flavoured message.
+Response `{columns: string[]|null, rows: [{col: val}]|null, affected: number}`.
+CLI also: `floci sql db create <name>`.
+
+### 9.2 Azure Cache for Redis
+Caches `{name, keys[]}`; key `{key, type: string|hash|list|set, stringValue?, hashValue?,
+listValue?, setValue?, expiresAtUtc?}`. Default cache `redis-floci-lab` seeded empty.
+Expiry is lazy (swept on any read/write + state DTO). Command execution via
+`POST /api/redis/caches/{cache}/exec {command}` → `{result: string}` and CLI
+`floci redis <cache> <COMMAND> [args...]` / `floci redis cache create <name>`.
+Commands (case-insensitive verb): `PING`, `SET k v [EX sec]`, `GET k`, `DEL k`, `EXISTS k`,
+`EXPIRE k sec`, `TTL k` (-1 persist, -2 missing), `INCR k`, `DECR k`, `APPEND k v`,
+`HSET k f v [f v...]`, `HGET k f`, `HGETALL k`, `HDEL k f...`, `LPUSH k v...`, `RPUSH k v...`,
+`LRANGE k start stop` (negatives from tail), `LLEN k`, `SADD k m...`, `SREM k m...`,
+`SMEMBERS k`, `SCARD k`, `KEYS pattern` (`*` glob on prefix/suffix), `FLUSHDB`.
+Wrong-type access → `WRONGTYPE Operation against a key holding the wrong kind of value` (exit 1 in CLI).
+GET/HGET missing → `(nil)`. SET returns `OK`, INCR returns the new integer.
+
+### 9.3 Checks + setup ops
+Checks: `sqlDb{name}`, `sqlTable{db,name}`, `sqlRows{db,table,minCount?,exists?}`,
+`redisKey{cache?,key,exists?,type?,valueEquals?}` (cache defaults to first cache),
+`redisKeys{cache?,minCount?}`.
+Ops: `createSqlDb`, `createSqlTable{db,name,columns}`, `seedSqlRow{db,table,row}` (auto-creates
+parents; columns inferred from row keys if table new), `createRedisCache`.
+Endpoints: `POST /api/sql/dbs {name}`, `POST /api/sql/dbs/{db}/exec {sql}`,
+`POST /api/redis/caches {name}`, `POST /api/redis/caches/{cache}/exec {command}`.

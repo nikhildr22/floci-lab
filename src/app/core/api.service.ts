@@ -89,6 +89,37 @@ export interface TableEntityResponse {
   state?: LabState;
 }
 
+/* Azure SQL + Azure Cache for Redis payloads (SPEC §9). Exec endpoints return
+   the payload below; `state` is optional: accepted when present so LabStore
+   can avoid an extra refresh. */
+export interface SqlExecResponse {
+  columns: string[] | null;
+  rows: Record<string, string>[] | null;
+  affected: number;
+  state?: LabState;
+}
+
+export interface RedisExecResponse {
+  result: string;
+  state?: LabState;
+}
+
+/** Wire shape for SQL exec. The brief specifies a flat payload
+ *  `{columns, rows, affected}`, while the in-flight backend wraps it as
+ *  `{result: {columns, rows, affected}, state}` — `sqlExec` normalizes both
+ *  to `SqlExecResponse` (with `state` lifted to the top level). */
+interface SqlExecWireResponse {
+  columns?: string[] | null;
+  rows?: Record<string, string>[] | null;
+  affected?: number;
+  result?: {
+    columns: string[] | null;
+    rows: Record<string, string>[] | null;
+    affected: number;
+  } | null;
+  state?: LabState;
+}
+
 /** Typed wrapper around every endpoint in SPEC §3. All HTTP goes through here. */
 @Injectable({ providedIn: 'root' })
 export class ApiService {
@@ -704,6 +735,47 @@ export class ApiService {
         this.http.get<TableListResponse>(`${ApiService.BASE}/tables/${encodeURIComponent(table)}/entities`, {
           params,
         }),
+      ),
+    );
+  }
+
+  /* ------------------------------------------------ azure sql + redis (§9) */
+
+  sqlCreateDb(name: string): Promise<LabState> {
+    return this.request(
+      firstValueFrom(this.http.post<LabState>(`${ApiService.BASE}/sql/dbs`, { name })),
+    );
+  }
+
+  sqlExec(db: string, sql: string): Promise<SqlExecResponse> {
+    return this.request(
+      firstValueFrom(
+        this.http.post<SqlExecWireResponse>(`${ApiService.BASE}/sql/dbs/${encodeURIComponent(db)}/exec`, { sql }),
+      ),
+    ).then((raw) => {
+      const inner = raw.result ?? raw;
+      return {
+        columns: inner.columns ?? null,
+        rows: inner.rows ?? null,
+        affected: inner.affected ?? 0,
+        state: raw.state,
+      };
+    });
+  }
+
+  redisCreateCache(name: string): Promise<LabState> {
+    return this.request(
+      firstValueFrom(this.http.post<LabState>(`${ApiService.BASE}/redis/caches`, { name })),
+    );
+  }
+
+  redisExec(cache: string, command: string): Promise<RedisExecResponse> {
+    return this.request(
+      firstValueFrom(
+        this.http.post<RedisExecResponse>(
+          `${ApiService.BASE}/redis/caches/${encodeURIComponent(cache)}/exec`,
+          { command },
+        ),
       ),
     );
   }

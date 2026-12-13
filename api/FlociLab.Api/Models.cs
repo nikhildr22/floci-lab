@@ -321,6 +321,67 @@ public sealed class StorageTable
     public List<TableEntity> Entities { get; set; } = [];
 }
 
+/* ------------------------------------------------- azure sql + redis (§9) */
+
+public sealed class SqlColumn
+{
+    public string Name { get; set; } = "";
+    /* Type stored normalized (upper-cased, no spaces), e.g. INT or VARCHAR(100). */
+    public string Type { get; set; } = "";
+}
+
+public sealed class SqlRow
+{
+    /* Column values stored as normalized strings ("numbers/strings as written, NULL as ''"). */
+    public Dictionary<string, string> Values { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+}
+
+public sealed class SqlTable
+{
+    public string Name { get; set; } = "";
+    public List<SqlColumn> Columns { get; set; } = [];
+    public List<SqlRow> Rows { get; set; } = [];
+}
+
+public sealed class SqlDb
+{
+    public string Name { get; set; } = "";
+    public List<SqlTable> Tables { get; set; } = [];
+}
+
+public sealed class SqlInfo
+{
+    public string Server { get; set; } = "sql-floci-lab";
+    public List<SqlDb> Databases { get; set; } = [];
+}
+
+public sealed class RedisKey
+{
+    public string Key { get; set; } = "";
+    public string Type { get; set; } = "string";
+    public string? StringValue { get; set; }
+    public Dictionary<string, string>? HashValue { get; set; }
+    public List<string>? ListValue { get; set; }
+    public List<string>? SetValue { get; set; }
+    /* ISO-8601 UTC expiry instant. Null = persists. Expired keys are swept lazily. */
+    public string? ExpiresAtUtc { get; set; }
+}
+
+public sealed class RedisCache
+{
+    public string Name { get; set; } = "";
+    public List<RedisKey> Keys { get; set; } = [];
+}
+
+/* Result of one SQL exec statement: SELECT fills Columns/Rows (Affected = row count),
+   DML fills Affected, DDL reports Affected = 0 with null Columns/Rows. */
+public sealed class SqlExecResult
+{
+    public List<string>? Columns { get; set; }
+    public List<Dictionary<string, string>>? Rows { get; set; }
+    public int Affected { get; set; }
+}
+
 public sealed class LabState
 {
     public string Account { get; set; } = "devstoreaccount1";
@@ -344,6 +405,9 @@ public sealed class LabState
     /* Simulated Cosmos DB (SQL API) + Table Storage (SPEC §8). */
     public CosmosInfo Cosmos { get; set; } = new();
     public List<StorageTable> Tables { get; set; } = [];
+    /* Simulated Azure SQL + Azure Cache for Redis (SPEC §9). */
+    public SqlInfo Sql { get; set; } = new();
+    public List<RedisCache> Caches { get; set; } = [];
 
     [JsonIgnore]
     public Dictionary<string, string> SecretStore { get; set; } = new(StringComparer.OrdinalIgnoreCase);
@@ -426,6 +490,10 @@ public sealed class SetupOp
     public string? RowKey { get; set; }
     public string? Table { get; set; }
     public Dictionary<string, string>? Properties { get; set; }
+    /* §9 setup-op fields. `Db`/`Table`/`Name` above carry the database and table
+       references for createSqlTable / seedSqlRow. */
+    public List<SqlColumn>? Columns { get; set; }
+    public Dictionary<string, string>? Row { get; set; }
 }
 
 public sealed class CreateAppRequest
@@ -518,6 +586,12 @@ public sealed class CheckItem
     public string? PartitionKey { get; set; }
     public string? RowKey { get; set; }
     public string? Table { get; set; }
+    /* §9 check fields. `Db`/`Table` (with `Name` fallback for sqlTable) and
+       `Exists`/`MinCount`/`ValueEquals` above already serve the SQL/Redis checks.
+       The redisKey value-type assertion is `KeyType` (JSON keyType): the `Type`
+       property is the check discriminator itself (e.g. "redisKey"). */
+    public string? Cache { get; set; }
+    public string? KeyType { get; set; }
 }
 
 public sealed class CliRequest { public string? Command { get; set; } }
@@ -624,6 +698,16 @@ public sealed class TableEntityRequest
     public bool? Upsert { get; set; }
     public string? IfMatch { get; set; }
 }
+
+/* --------------------------------------------- azure sql + redis DTOs (§9) */
+
+public sealed class SqlDbRequest { public string? Name { get; set; } }
+
+public sealed class SqlExecRequest { public string? Sql { get; set; } }
+
+public sealed class RedisCacheRequest { public string? Name { get; set; } }
+
+public sealed class RedisExecRequest { public string? Command { get; set; } }
 
 public sealed class InvokeResult
 {

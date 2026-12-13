@@ -27,6 +27,10 @@ Legend: `TODO` · `WIP` · `REVIEW` · `DONE`
 | 17 | Cosmos/Table Resources UI sections | subagent: ui3 | **DONE** | `resource-explorer`, `api.service.ts`, `lab-store.service.ts` |
 | 18 | Cosmos + Table lessons (2) + reference cards update | subagent: content3 | **DONE** | `src/app/data/lessons.ts` (13 lessons, 67 steps), `reference.ts` |
 | 19 | Integrate round 3: tests, validator, build, browser check, push | lead | **DONE** | validator PASS 67/67; SB + Cosmos browser checks pass |
+| 20 | Azure SQL (T-SQL subset) + Redis simulation (API, checks, CLI, tests) | subagent: api4 | **DONE** | `api/**` per SPEC §9 · 90 xUnit tests |
+| 21 | SQL + Redis Resources UI sections | subagent: ui4 | **DONE** | `resource-explorer`, `api.service.ts`, `lab-store.service.ts` |
+| 22 | Azure SQL + Redis lessons (2) + reference cards | subagent: content4 | **DONE** | `src/app/data/lessons.ts` (15 lessons, 84 steps), `reference.ts` (22 cards) |
+| 23 | Integrate round 4: tests, validator, build, browser check, push | lead | **DONE** | validator PASS 84/84; SQL/Redis browser check pass |
 
 ## Definition of done
 
@@ -60,6 +64,9 @@ Legend: `TODO` · `WIP` · `REVIEW` · `DONE`
 | `dotnet test` (round 3 final) | **72 passed, 0 failed** |
 | `npm run validate:content` (round 3) | **PASS** — 13 lessons, 67/67 steps |
 | Browser checks (CDP, round 3) | SB Explorer 10/10 (incl. post-fix locked rendering); Cosmos/Table cards 8/8; no console errors |
+| `dotnet test` (round 4) | **90 passed, 0 failed** (+18 SQL/Redis) |
+| `npm run validate:content` (round 4) | **PASS** — 15 lessons, 84/84 steps, 22 reference cards |
+| Browser check (CDP, round 4) | 15 lessons; Azure SQL card (appdb/employees/Ada row after select); Redis card (session:42, counter:visits); no console errors |
 
 ## Subagent ledger
 

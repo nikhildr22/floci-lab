@@ -699,6 +699,44 @@ app.MapGet("/api/tables/{t}/entities", (string t, HttpRequest request) =>
         return Results.Json(new { entities });
     }));
 
+/* ------------------------------------------------- data-plane: azure sql (§9) */
+app.MapPost("/api/sql/dbs", (SqlDbRequest? request) =>
+    Run(() =>
+    {
+        engine.Locked(s =>
+        {
+            SqlRedis.CreateSqlDb(s, request?.Name ?? "");
+            return true;
+        });
+        return Results.Json(Dto());
+    }));
+
+app.MapPost("/api/sql/dbs/{db}/exec", (string db, SqlExecRequest? request) =>
+    Run(() =>
+    {
+        var result = engine.Locked(s => SqlRedis.ExecuteSql(s, db, request?.Sql ?? ""));
+        return Results.Json(new { result, state = Dto() });
+    }));
+
+/* ----------------------------------------------- data-plane: redis cache (§9) */
+app.MapPost("/api/redis/caches", (RedisCacheRequest? request) =>
+    Run(() =>
+    {
+        engine.Locked(s =>
+        {
+            SqlRedis.CreateRedisCache(s, request?.Name ?? "");
+            return true;
+        });
+        return Results.Json(Dto());
+    }));
+
+app.MapPost("/api/redis/caches/{cache}/exec", (string cache, RedisExecRequest? request) =>
+    Run(() =>
+    {
+        var result = engine.Locked(s => SqlRedis.ExecuteRedis(s, cache, request?.Command ?? ""));
+        return Results.Json(new { result, state = Dto() });
+    }));
+
 /* ---------------------------------------------------------------- pipeline */
 app.MapPost("/api/pipeline/run", (PipelineRequest? request) =>
 {

@@ -76,6 +76,8 @@ public sealed class LabEngine
             KeyVaults = [],
             Cosmos = new CosmosInfo { Account = "cosmos-floci-lab", Databases = [] },
             Tables = [],
+            Sql = new SqlInfo { Server = "sql-floci-lab", Databases = [] },
+            Caches = [new RedisCache { Name = "redis-floci-lab", Keys = [] }],
         };
         state.SecretStore["STORAGE_CONNECTION_STRING"] = StorageConnectionString;
         AddSecretPreview(state, "STORAGE_CONNECTION_STRING", StorageConnectionString);
@@ -686,12 +688,24 @@ public sealed class LabEngine
                     CosmosTables.UpsertTableEntity(state, tableName, op.PartitionKey, op.RowKey, op.Properties);
                     break;
                 }
+                case "createsqldb":
+                    SqlRedis.CreateSqlDb(state, op.Name);
+                    break;
+                case "createsqltable":
+                    SqlRedis.CreateSqlTable(state, op.Db, op.Name ?? op.Table, op.Columns);
+                    break;
+                case "seedsqlrow":
+                    SqlRedis.SeedSqlRow(state, op.Db, op.Table ?? op.Name, op.Row);
+                    break;
+                case "createrediscache":
+                    SqlRedis.CreateRedisCache(state, op.Name);
+                    break;
                 case "":
                 case "reset":
                     // setup always starts from a fresh state; a reset op mid-list is a no-op marker.
                     break;
                 default:
-                    throw new LabException($"Unknown setup op '{op.Op}'. Supported: createApp, updateApp, setSetting, removeSetting, setRepo, seedArtifact, seedDeployment, setSecret, setStatus, setPlan, assignIdentity, addFunction, createContainer, seedBlob, createSbQueue, createSbTopic, seedSbMessage, createEventHub, seedEvent, createKeyVault, setVaultSecret, grantVaultAccess, createCosmosDb, createCosmosContainer, seedCosmosItem, createTable, seedTableEntity.");
+                    throw new LabException($"Unknown setup op '{op.Op}'. Supported: createApp, updateApp, setSetting, removeSetting, setRepo, seedArtifact, seedDeployment, setSecret, setStatus, setPlan, assignIdentity, addFunction, createContainer, seedBlob, createSbQueue, createSbTopic, seedSbMessage, createEventHub, seedEvent, createKeyVault, setVaultSecret, grantVaultAccess, createCosmosDb, createCosmosContainer, seedCosmosItem, createTable, seedTableEntity, createSqlDb, createSqlTable, seedSqlRow, createRedisCache.");
             }
         }
     }
@@ -724,6 +738,8 @@ public sealed class LabEngine
            see a dead lock as live. Callers hold the gate (Snapshot) or own the
            state (tests); expiry never changes counts, only lock fields. */
         DataServices.UnlockExpiredLocks(state);
+        /* Lazy Redis expiry on the DTO read path (mutates live state under the gate). */
+        SqlRedis.SweepExpired(state);
 
         var secretValues = state.SecretStore.Values
             .Concat(state.KeyVaults.SelectMany(v => v.Secrets).Select(s => s.Value))
@@ -943,6 +959,37 @@ public sealed class LabEngine
                     Properties = new Dictionary<string, string>(e.Properties, StringComparer.OrdinalIgnoreCase),
                     Etag = e.Etag,
                     Timestamp = e.Timestamp,
+                }).ToList(),
+            }).ToList(),
+            Sql = new SqlInfo
+            {
+                Server = state.Sql.Server,
+                Databases = state.Sql.Databases.Select(db => new SqlDb
+                {
+                    Name = db.Name,
+                    Tables = db.Tables.Select(t => new SqlTable
+                    {
+                        Name = t.Name,
+                        Columns = t.Columns.Select(c => new SqlColumn { Name = c.Name, Type = c.Type }).ToList(),
+                        Rows = t.Rows.Select(r => new SqlRow
+                        {
+                            Values = new Dictionary<string, string>(r.Values, StringComparer.OrdinalIgnoreCase),
+                        }).ToList(),
+                    }).ToList(),
+                }).ToList(),
+            },
+            Caches = state.Caches.Select(c => new RedisCache
+            {
+                Name = c.Name,
+                Keys = c.Keys.Select(k => new RedisKey
+                {
+                    Key = k.Key,
+                    Type = k.Type,
+                    StringValue = k.StringValue,
+                    HashValue = k.HashValue is null ? null : new Dictionary<string, string>(k.HashValue, StringComparer.Ordinal),
+                    ListValue = k.ListValue is null ? null : [.. k.ListValue],
+                    SetValue = k.SetValue is null ? null : [.. k.SetValue],
+                    ExpiresAtUtc = k.ExpiresAtUtc,
                 }).ToList(),
             }).ToList(),
             SecretStore = new Dictionary<string, string>(state.SecretStore, StringComparer.OrdinalIgnoreCase),

@@ -589,6 +589,136 @@ public static class CheckEvaluator
                         : string.Join(" ", problems));
             }
 
+            case "sqlDb":
+            {
+                var label = $"SQL database '{check.Name}' exists";
+                var db = SqlRedis.FindSqlDb(state, check.Name);
+                var expectedExists = check.Exists ?? true;
+                if (db is null)
+                    return Outcome(check, label, !expectedExists,
+                        expectedExists
+                            ? $"SQL database '{check.Name}' not found on server '{state.Sql.Server}'. Create it: floci sql db create {check.Name} (or CREATE DATABASE via floci sql exec)."
+                            : $"SQL database '{check.Name}' does not exist (as expected).");
+                if (!expectedExists)
+                    return Outcome(check, label, false, $"SQL database '{check.Name}' exists but should not.");
+                return Outcome(check, label, true, $"SQL database '{db.Name}' exists on '{state.Sql.Server}' ({db.Tables.Count} table(s)).");
+            }
+
+            case "sqlTable":
+            {
+                var tableName = check.Name ?? check.Table ?? "";
+                var label = $"SQL table '{tableName}' exists in database '{check.Db}'";
+                var expectedExists = check.Exists ?? true;
+                var db = SqlRedis.FindSqlDb(state, check.Db);
+                if (db is null)
+                    return Outcome(check, label, !expectedExists,
+                        expectedExists
+                            ? $"SQL database '{check.Db}' not found on server '{state.Sql.Server}'. Create it: floci sql db create {check.Db}."
+                            : $"SQL database '{check.Db}' does not exist (as expected).");
+                var table = SqlRedis.FindSqlTable(db, tableName);
+                if (table is null)
+                    return Outcome(check, label, !expectedExists,
+                        expectedExists
+                            ? $"SQL table '{tableName}' not found in database '{db.Name}'. Create it: floci sql exec \"CREATE TABLE {tableName} (...)\" --db {db.Name}."
+                            : $"SQL table '{tableName}' does not exist in '{db.Name}' (as expected).");
+                if (!expectedExists)
+                    return Outcome(check, label, false, $"SQL table '{tableName}' exists in '{db.Name}' but should not.");
+                return Outcome(check, label, true, $"SQL table '{table.Name}' exists in '{db.Name}' ({table.Columns.Count} column(s), {table.Rows.Count} row(s)).");
+            }
+
+            case "sqlRows":
+            {
+                var tableName = check.Table ?? check.Name ?? "";
+                var label = $"SQL table '{tableName}' in database '{check.Db}' has the expected rows";
+                var expectedExists = check.Exists ?? true;
+                var db = SqlRedis.FindSqlDb(state, check.Db);
+                if (db is null)
+                    return Outcome(check, label, false,
+                        $"SQL database '{check.Db}' not found on server '{state.Sql.Server}'. Create it: floci sql db create {check.Db}.");
+                var table = SqlRedis.FindSqlTable(db, tableName);
+                if (table is null)
+                    return Outcome(check, label, !expectedExists && check.MinCount is null,
+                        expectedExists
+                            ? $"SQL table '{tableName}' not found in database '{db.Name}'. Create it: floci sql exec \"CREATE TABLE {tableName} (...)\" --db {db.Name}."
+                            : $"SQL table '{tableName}' does not exist in '{db.Name}' (as expected).");
+                var problems = new List<string>();
+                if (!expectedExists)
+                    problems.Add($"SQL table '{tableName}' exists in '{db.Name}' but should not.");
+                if (check.MinCount is int min)
+                    Missing(problems, table.Rows.Count >= min,
+                        $"SQL table '{table.Name}' in '{db.Name}' has {table.Rows.Count} row(s), expected at least {min}. Insert rows: floci sql exec \"INSERT INTO {table.Name} ...\" --db {db.Name}.");
+                return Outcome(check, label, problems.Count == 0,
+                    problems.Count == 0
+                        ? $"SQL table '{table.Name}' in '{db.Name}' has {table.Rows.Count} row(s)."
+                        : string.Join(" ", problems));
+            }
+
+            case "redisKey":
+            {
+                var cacheName = check.Cache;
+                var keyName = check.Key ?? check.Name ?? "";
+                var label = $"Redis key '{keyName}' is as expected";
+                var cache = string.IsNullOrWhiteSpace(cacheName)
+                    ? state.Caches.FirstOrDefault()
+                    : SqlRedis.FindRedisCache(state, cacheName);
+                if (cache is null)
+                    return Outcome(check, label, false,
+                        string.IsNullOrWhiteSpace(cacheName)
+                            ? "No Redis caches exist. Create one: floci redis cache create <name>."
+                            : $"Redis cache '{cacheName}' not found. Caches: {(state.Caches.Count == 0 ? "(none)" : string.Join(", ", state.Caches.Select(c => c.Name)))}. Create it: floci redis cache create {cacheName}.");
+                SqlRedis.SweepExpired(cache);
+                var entry = cache.Keys.FirstOrDefault(k => string.Equals(k.Key, keyName, StringComparison.Ordinal));
+                var expectedExists = check.Exists ?? true;
+                if (entry is null)
+                    return Outcome(check, label,
+                        !expectedExists && check.KeyType is null && check.ValueEquals is null,
+                        expectedExists
+                            ? $"Redis key '{keyName}' not found in cache '{cache.Name}'. Set it: floci redis {cache.Name} SET {keyName} \"...\"."
+                            : $"Redis key '{keyName}' is absent from '{cache.Name}' (as expected).");
+                var problems = new List<string>();
+                if (!expectedExists)
+                    problems.Add($"Redis key '{keyName}' exists in '{cache.Name}' but should not.");
+                if (check.KeyType is not null)
+                    Missing(problems, string.Equals(entry.Type, check.KeyType, StringComparison.OrdinalIgnoreCase),
+                        $"Redis key '{keyName}' in '{cache.Name}' is type '{entry.Type}', expected '{check.KeyType}'.");
+                if (check.ValueEquals is not null)
+                {
+                    if (!string.Equals(entry.Type, "string", StringComparison.OrdinalIgnoreCase))
+                        problems.Add($"Redis key '{keyName}' in '{cache.Name}' is type '{entry.Type}'; valueEquals only compares string values.");
+                    else
+                        Missing(problems, string.Equals(entry.StringValue ?? "", check.ValueEquals, StringComparison.Ordinal),
+                            $"Redis key '{keyName}' in '{cache.Name}' does not hold the expected string value.");
+                }
+                return Outcome(check, label, problems.Count == 0,
+                    problems.Count == 0
+                        ? $"Redis key '{keyName}' exists in '{cache.Name}' (type {entry.Type})."
+                        : string.Join(" ", problems));
+            }
+
+            case "redisKeys":
+            {
+                var cacheName = check.Cache;
+                var label = "Redis cache holds at least the expected number of keys";
+                var cache = string.IsNullOrWhiteSpace(cacheName)
+                    ? state.Caches.FirstOrDefault()
+                    : SqlRedis.FindRedisCache(state, cacheName);
+                if (cache is null)
+                    return Outcome(check, label, false,
+                        string.IsNullOrWhiteSpace(cacheName)
+                            ? "No Redis caches exist. Create one: floci redis cache create <name>."
+                            : $"Redis cache '{cacheName}' not found. Create it: floci redis cache create {cacheName}.");
+                SqlRedis.SweepExpired(cache);
+                var live = cache.Keys.Count;
+                var problems = new List<string>();
+                if (check.MinCount is int min)
+                    Missing(problems, live >= min,
+                        $"Redis cache '{cache.Name}' has {live} live key(s), expected at least {min}.");
+                return Outcome(check, label, problems.Count == 0,
+                    problems.Count == 0
+                        ? $"Redis cache '{cache.Name}' has {live} live key(s)."
+                        : string.Join(" ", problems));
+            }
+
             default:
                 return Outcome(check, $"Check '{check.Type}'", false, $"Unknown check type '{check.Type}'.");
         }
