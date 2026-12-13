@@ -63,7 +63,12 @@
               "buildTarget": "floci-lab:build:development"
             }
           },
-          "defaultConfiguration": "development"
+          "defaultConfiguration": "development",
+          "options": {
+            "allowedHosts": [
+              ".ts.net"
+            ]
+          }
         },
         "test": {
           "builder": "@angular/build:unit-test"
