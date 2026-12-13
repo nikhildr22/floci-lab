@@ -76,6 +76,7 @@ Legend: `TODO` · `WIP` · `REVIEW` · `DONE`
 | `dotnet test` (round 5) | **115 passed, 0 failed** |
 | Real-mode live smokes (:4577) | Blob CRUD ✓ · Functions deploy+invoke ✓ (`Hello, Deploy!`) · Cosmos CRUD+query ✓ · KV vault+secret ✓ · Postgres create/query/connect ✓ · MySQL ✓ · Redis SET/INCR ✓ · SB send/peek/receive/abandon/receive/complete ✓ (deliveryCount 1→2) · EH send/read ✓ · SQL managed create + SA query ✓ (`1\|Ada`) |
 | Browser check (CDP, round 5) | REAL toggle → real explorer renders; status reachable v0.18.0; real blob containers listed; no console errors |
+| 30 | Anti-slop design pass (research: Anthropic frontend-design skill + unslop method) | lead | **DONE** | slate ramp, flat hairline panels, sentence-case labels, transit-line pipeline signature, no gradients/glows/stagger |
 | Floci UI (:4500) after recreate | container restored (host network, localhost:4577 reachable); Settings→Azure; Connected; 22/44 services |
 
 ## Subagent ledger

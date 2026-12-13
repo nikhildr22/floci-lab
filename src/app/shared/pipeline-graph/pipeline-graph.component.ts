@@ -13,7 +13,7 @@ interface DisplayStage {
 }
 
 const PLACEHOLDERS: DisplayStage[] = [
-  { name: 'Build', displayName: 'Build & package', status: 'idle', stepsLabel: 'publish · zip', durationLabel: null },
+  { name: 'Build', displayName: 'Build & package', status: 'idle', stepsLabel: 'publish, then zip', durationLabel: null },
   { name: 'Deploy', displayName: 'Deploy', status: 'idle', stepsLabel: 'AzureFunctionApp@2', durationLabel: null },
   { name: 'Smoke', displayName: 'Smoke test', status: 'idle', stepsLabel: 'curl verify', durationLabel: null },
 ];
@@ -57,44 +57,54 @@ const PLACEHOLDERS: DisplayStage[] = [
   `,
   styles: [
     `
+      /* The signature surface: the pipeline as a transit line. Stations are
+         stages; segment style is state — solid accent = served, dashed =
+         not yet reached, red dash = service suspended at this station. */
       :host { display: block; }
       .graph { padding: 14px 16px 12px; }
-      .graph-head { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; flex-wrap: wrap; }
+      .graph-head { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; }
       .stage-row {
         list-style: none; margin: 0; padding: 0;
         display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 0;
       }
       .stage {
-        position: relative; display: flex; flex-direction: column; align-items: center; gap: 4px;
+        position: relative; display: flex; flex-direction: column; align-items: center; gap: 5px;
         text-align: center; padding: 2px 6px 0; min-width: 0;
       }
       .connector {
-        position: absolute; top: 17px; left: calc(50% + 20px); right: calc(-50% + 20px);
-        height: 2px; border-radius: 2px;
-        background: repeating-linear-gradient(90deg, var(--line-strong) 0 6px, transparent 6px 12px);
+        position: absolute; top: 11px; left: calc(50% + 12px); right: calc(-50% + 12px);
+        height: 3px;
+        background: repeating-linear-gradient(90deg, var(--line-strong) 0 7px, transparent 7px 13px);
+      }
+      .stage-succeeded .connector { background: var(--accent); }
+      .stage-running .connector {
+        background: repeating-linear-gradient(90deg, var(--accent) 0 7px, transparent 7px 13px);
+      }
+      .stage-failed .connector {
+        background: repeating-linear-gradient(90deg, var(--bad) 0 7px, transparent 7px 13px);
       }
       .stage-node {
-        width: 34px; height: 34px; border-radius: 50%;
+        width: 20px; height: 20px; border-radius: 50%;
         display: grid; place-items: center; position: relative; z-index: 1;
-        border: 1px solid var(--line-strong); background: var(--surface-3);
-        color: var(--muted); font-size: 13px; font-family: var(--font-mono); font-weight: 700;
-        transition: border-color .2s ease, color .2s ease, background .2s ease, box-shadow .2s ease;
+        border: 2px solid var(--muted-2); background: var(--surface);
+        color: var(--muted-2); font-size: 10px; font-weight: 600;
+        transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
       }
-      .stage-succeeded .stage-node { border-color: var(--good-line); color: var(--good); background: var(--good-soft); }
-      .stage-failed .stage-node { border-color: var(--bad-line); color: var(--bad); background: var(--bad-soft); }
-      .stage-running .stage-node { border-color: var(--accent-line); color: var(--accent); background: var(--accent-soft); box-shadow: var(--shadow-glow); }
-      .stage-name { font-size: 12.5px; font-weight: 650; color: var(--text-soft); text-wrap: balance; }
-      .stage-sub { font-size: 10px; color: var(--muted-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+      .stage-node app-icon { width: 11px; height: 11px; }
+      .stage-succeeded .stage-node { border-color: var(--accent); background: var(--accent); color: #fff; }
+      .stage-running .stage-node { border-color: var(--accent); }
+      .stage-failed .stage-node { border-color: var(--bad); background: var(--bad); color: #fff; }
+      .stage-skipped .stage-node { border-color: var(--line-strong); color: var(--muted-2); opacity: 0.6; }
+      .stage-name { font-size: 13px; font-weight: 600; color: var(--text); text-wrap: balance; }
+      .stage-sub { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
       .spin {
-        width: 14px; height: 14px; border-radius: 50%;
-        border: 2px solid var(--accent-line); border-top-color: var(--accent);
-        animation: rot .7s linear infinite;
+        width: 7px; height: 7px; border-radius: 50%;
+        background: var(--accent);
       }
-      @keyframes rot { to { transform: rotate(360deg); } }
       .run-error {
-        margin-top: 10px; padding: 8px 10px; border-radius: 8px;
+        margin-top: 10px; padding: 8px 10px; border-radius: var(--radius-sm);
         border: 1px solid var(--bad-line); background: var(--bad-soft);
-        color: #ffd3d8; font-size: 12px; line-height: 1.45;
+        color: #f0c9cd; font-size: 12px; line-height: 1.45;
       }
     `,
   ],

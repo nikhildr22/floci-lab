@@ -40,8 +40,8 @@ import { IconComponent } from '../icon/icon.component';
       :host {
         display: flex; flex-direction: column; min-height: 0;
         border: 1px solid var(--line); border-radius: var(--radius-md);
-        background: linear-gradient(180deg, #050b12, #04070c);
-        box-shadow: var(--shadow-raised); overflow: hidden;
+        background: #141b23;
+        overflow: hidden;
       }
       .term-head {
         display: flex; align-items: center; gap: 10px;

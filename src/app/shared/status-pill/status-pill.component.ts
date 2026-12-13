@@ -8,11 +8,11 @@ import { ChangeDetectionStrategy, Component, computed, input } from '@angular/co
     `
       :host { display: inline-flex; }
       .pill {
-        display: inline-flex; align-items: center; gap: 5px;
-        padding: 2px 9px; border-radius: 999px;
+        display: inline-flex; align-items: center; gap: 6px;
+        padding: 2px 8px; border-radius: var(--radius-xs);
         border: 1px solid var(--line-strong);
         background: rgba(255, 255, 255, 0.03); color: var(--muted);
-        font-size: 10.5px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase;
+        font-size: 11.5px; font-weight: 500;
         white-space: nowrap;
       }
       .pill::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
@@ -20,10 +20,8 @@ import { ChangeDetectionStrategy, Component, computed, input } from '@angular/co
       .pill-fail, .pill-failed { color: var(--bad); border-color: var(--bad-line); background: var(--bad-soft); }
       .pill-skip, .pill-skipped { color: var(--muted-2); }
       .pill-run, .pill-running { color: var(--accent); border-color: var(--accent-line); background: var(--accent-soft); }
-      .pill-run::before, .pill-running::before { animation: pulse 1s ease-in-out infinite; }
       .pill-warn { color: var(--warn); border-color: var(--warn-line); background: var(--warn-soft); }
       .pill-info { color: var(--accent); border-color: var(--accent-line); background: var(--accent-soft); }
-      @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.25; } }
     `,
   ],
 })

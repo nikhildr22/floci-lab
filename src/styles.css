@@ -1,56 +1,64 @@
 /* ==========================================================================
    Floci Lab — global design system
-   Deep Azure night palette, cyan control accent, mono for cloud output.
+   Direction (anti-template): the departure board / printed runbook.
+   One slate ramp tinted cool steel, one accent (Azure blue) spent rarely,
+   one grotesque family (400/500), mono only for real data/code, hairline
+   rules instead of shadowed cards, square corners. The single signature
+   moment is the pipeline rendered as a transit line (see pipeline-graph).
    Component-specific styles live in the components; this file owns tokens,
    reset, shell-level utilities and reusable UI primitives.
    ========================================================================== */
 
 :root {
-  --bg: #060a11;
-  --bg-deep: #04070c;
-  --surface: #0c1420;
-  --surface-2: #111c2b;
-  --surface-3: #172536;
-  --surface-4: #1d2f43;
-  --text: #e9f2fd;
-  --text-soft: #c9d8ea;
-  --muted: #8ea3bd;
-  --muted-2: #647890;
-  --line: rgba(163, 195, 230, 0.1);
-  --line-strong: rgba(163, 195, 230, 0.18);
+  --bg: #212a35;
+  --bg-deep: #1a222d;
+  --surface: #27313e;
+  --surface-2: #2e3947;
+  --surface-3: #374453;
+  --surface-4: #404e5f;
+  --text: #e8eef4;
+  --text-soft: #c3cfdb;
+  --muted: #93a5b8;
+  --muted-2: #6e8199;
+  --line: rgba(232, 238, 244, 0.1);
+  --line-strong: rgba(232, 238, 244, 0.18);
 
-  --accent: #4cc2ff;
-  --accent-strong: #0ea5e9;
-  --accent-soft: rgba(76, 194, 255, 0.1);
-  --accent-line: rgba(76, 194, 255, 0.3);
+  /* Azure blue, brightened for dark surfaces. Used sparingly: primary
+     actions, active states, the pipeline line. */
+  --accent: #4da9f5;
+  --accent-strong: #2e8fe8;
+  --accent-soft: rgba(77, 169, 245, 0.12);
+  --accent-line: rgba(77, 169, 245, 0.38);
   --violet: #9d8cff;
   --violet-soft: rgba(157, 140, 255, 0.12);
-  --good: #3ddc97;
-  --good-soft: rgba(61, 220, 151, 0.1);
-  --good-line: rgba(61, 220, 151, 0.26);
-  --warn: #ffc857;
-  --warn-soft: rgba(255, 200, 87, 0.1);
-  --warn-line: rgba(255, 200, 87, 0.28);
-  --bad: #ff6b7a;
-  --bad-soft: rgba(255, 107, 122, 0.1);
-  --bad-line: rgba(255, 107, 122, 0.28);
+  --good: #4cc38a;
+  --good-soft: rgba(76, 195, 138, 0.1);
+  --good-line: rgba(76, 195, 138, 0.28);
+  --warn: #e3b341;
+  --warn-soft: rgba(227, 179, 65, 0.1);
+  --warn-line: rgba(227, 179, 65, 0.3);
+  --bad: #e5606b;
+  --bad-soft: rgba(229, 96, 107, 0.1);
+  --bad-line: rgba(229, 96, 107, 0.3);
 
-  /* Distinctive pairing without webfonts (zero-network constraint):
-     Avenir Next (macOS) / Segoe UI (Windows) humanist sans + old-style serif
-     display + system mono. High contrast between the three voices. */
-  --font-ui: 'Avenir Next', 'Segoe UI', ui-sans-serif, -apple-system, BlinkMacSystemFont,
-    Roboto, 'Helvetica Neue', Arial, sans-serif;
-  --font-display: 'Iowan Old Style', 'Palatino Linotype', Palatino, Georgia, serif;
+  /* One grotesque voice (Helvetica lineage — the signage/manual face) at
+     400/500, hierarchy from size and color. Mono only for data and code.
+     Zero webfonts: system faces only, per the no-network constraint. */
+  --font-ui: 'Helvetica Neue', 'Segoe UI', Helvetica, Arial, ui-sans-serif, -apple-system,
+    BlinkMacSystemFont, sans-serif;
+  --font-display: 'Helvetica Neue', 'Segoe UI', Helvetica, Arial, ui-sans-serif, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace;
 
-  --radius-lg: 20px;
-  --radius-md: 14px;
-  --radius-sm: 10px;
-  --radius-xs: 7px;
+  /* Square discipline: small radii, nested radius = outer minus padding. */
+  --radius-lg: 6px;
+  --radius-md: 4px;
+  --radius-sm: 3px;
+  --radius-xs: 2px;
 
-  --shadow-panel: 0 24px 70px -38px rgba(0, 0, 0, 0.9), 0 1px 0 rgba(255, 255, 255, 0.04) inset;
-  --shadow-raised: 0 12px 30px -18px rgba(0, 0, 0, 0.9), 0 1px 0 rgba(255, 255, 255, 0.05) inset;
-  --shadow-glow: 0 0 34px -10px rgba(76, 194, 255, 0.5);
+  /* Flat by policy: hairline borders carry structure, shadows do not. */
+  --shadow-panel: none;
+  --shadow-raised: none;
+  --shadow-glow: none;
   color-scheme: dark;
 }
 
@@ -73,16 +81,9 @@ body {
   line-height: 1.5;
   color: var(--text);
   background-color: var(--bg);
-  /* Atmosphere, not flat color: Azure-blueprint grid + two signature glows
-     over a deep vertical falloff. Context-specific to a cloud console. */
-  background-image:
-    radial-gradient(1100px 620px at 12% -10%, rgba(76, 194, 255, 0.09), transparent 60%),
-    radial-gradient(900px 540px at 100% -4%, rgba(157, 140, 255, 0.06), transparent 58%),
-    linear-gradient(rgba(126, 180, 240, 0.04) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(126, 180, 240, 0.04) 1px, transparent 1px),
-    radial-gradient(900px 700px at 50% 120%, rgba(14, 165, 233, 0.05), transparent 60%),
-    linear-gradient(180deg, #0a111b 0%, var(--bg) 45%, var(--bg-deep) 100%);
-  background-size: auto, auto, 44px 44px, 44px 44px, auto, auto;
+  /* Flat slate with a quiet vertical falloff. No washes, no grid theatre:
+     the chrome stays silent so data and the pipeline line carry the color. */
+  background-image: linear-gradient(180deg, #242f3c 0%, var(--bg) 42%, var(--bg-deep) 100%);
   background-attachment: fixed;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
@@ -90,25 +91,25 @@ body {
 
 h1, h2, h3, h4, p { margin: 0; }
 h1, h2, h3, h4 {
-  font-weight: 650; line-height: 1.18; letter-spacing: -0.015em;
+  font-weight: 600; line-height: 1.2; letter-spacing: -0.02em;
   text-wrap: balance; overflow-wrap: break-word;
 }
 button, input, select, textarea { font: inherit; color: inherit; }
 button { -webkit-tap-highlight-color: transparent; appearance: none; }
-strong, b { font-weight: 650; color: var(--text); }
-em { font-style: normal; color: var(--accent); font-weight: 600; }
+strong, b { font-weight: 600; color: var(--text); }
+em { font-style: normal; color: var(--accent); font-weight: 500; }
 a { color: var(--accent); text-underline-offset: 2px; }
 code, kbd, pre, samp { font-family: var(--font-mono); }
-::selection { background: rgba(76, 194, 255, 0.3); color: #fff; }
+::selection { background: rgba(77, 169, 245, 0.35); color: #fff; }
 
 :where(button, a, [tabindex], input, select, textarea):focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 
-* { scrollbar-width: thin; scrollbar-color: #27384c transparent; }
+* { scrollbar-width: thin; scrollbar-color: #3a4756 transparent; }
 *::-webkit-scrollbar { width: 9px; height: 9px; }
-*::-webkit-scrollbar-thumb { background: #27384c; border-radius: 999px; }
+*::-webkit-scrollbar-thumb { background: #3a4756; border-radius: 999px; }
 *::-webkit-scrollbar-track { background: transparent; }
 
 /* --------------------------------------------------------------- utilities */
@@ -116,21 +117,9 @@ code, kbd, pre, samp { font-family: var(--font-mono); }
 .muted { color: var(--muted); }
 .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 
-/* Orchestrated entrance: one staggered rise per route panel instead of
-   scattered micro-interactions. Global rules reach into routed components. */
-@keyframes floci-rise {
-  from { opacity: 0; transform: translateY(9px); }
-  to { opacity: 1; transform: translateY(0); }
-}
-.panel > * { animation: floci-rise 0.45s cubic-bezier(0.22, 0.8, 0.3, 1) both; }
-.lesson-list > *, .challenge-list > *, .templates > * {
-  animation: floci-rise 0.45s cubic-bezier(0.22, 0.8, 0.3, 1) both;
-}
-.lesson-list > *:nth-child(2), .challenge-list > *:nth-child(2) { animation-delay: 0.05s; }
-.lesson-list > *:nth-child(3), .challenge-list > *:nth-child(3) { animation-delay: 0.1s; }
-.lesson-list > *:nth-child(4), .challenge-list > *:nth-child(4) { animation-delay: 0.15s; }
-.lesson-list > *:nth-child(5), .challenge-list > *:nth-child(5) { animation-delay: 0.2s; }
-.lesson-list > *:nth-child(6), .challenge-list > *:nth-child(6) { animation-delay: 0.25s; }
+/* Motion policy: nothing animates on entrance (fade-and-slide is a tell).
+   Motion only answers an action — the pipeline run, press states, spinners
+   while work is in flight. */
 .small { font-size: 12px; }
 .tiny { font-size: 11px; }
 .nowrap { white-space: nowrap; }
@@ -146,16 +135,14 @@ code, kbd, pre, samp { font-family: var(--font-mono); }
 .card {
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
-  background: linear-gradient(170deg, var(--surface-2), var(--surface));
-  box-shadow: var(--shadow-raised);
+  background: var(--surface);
 }
 
+/* Sentence case, quiet weight: hierarchy comes from size and color. */
 .section-label {
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
-  color: var(--muted-2);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
 }
 
 .badge {
@@ -163,13 +150,12 @@ code, kbd, pre, samp { font-family: var(--font-mono); }
   align-items: center;
   gap: 5px;
   padding: 3px 8px;
-  border-radius: 999px;
+  border-radius: var(--radius-xs);
   border: 1px solid var(--line);
   background: rgba(255, 255, 255, 0.035);
   color: var(--muted);
-  font-size: 10.5px;
-  font-weight: 650;
-  letter-spacing: 0.02em;
+  font-size: 11px;
+  font-weight: 500;
   white-space: nowrap;
 }
 .badge.accent { color: var(--accent); border-color: var(--accent-line); background: var(--accent-soft); }
@@ -190,39 +176,37 @@ code, kbd, pre, samp { font-family: var(--font-mono); }
   background: rgba(255, 255, 255, 0.045);
   color: var(--text-soft);
   font-size: 13px;
-  font-weight: 600;
+  font-weight: 500;
   line-height: 1.2;
   cursor: pointer;
-  transition: background-color 0.16s ease, border-color 0.16s ease, color 0.16s ease,
-    transform 0.16s ease, box-shadow 0.16s ease;
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
 }
 .btn:hover:not(:disabled) {
-  background: rgba(255, 255, 255, 0.085);
+  background: rgba(255, 255, 255, 0.07);
   border-color: var(--line-strong);
   color: var(--text);
-  transform: translateY(-1px);
 }
-.btn:active:not(:disabled) { transform: translateY(0) scale(0.99); }
+.btn:active:not(:disabled) { background: rgba(255, 255, 255, 0.1); }
 .btn:disabled { opacity: 0.45; cursor: not-allowed; }
 
+/* The one accent, spent here and almost nowhere else: flat Azure blue. */
 .btn.primary {
-  color: #03121d;
+  color: #fff;
   border-color: transparent;
-  background: linear-gradient(180deg, #6ed0ff, var(--accent-strong));
-  box-shadow: 0 8px 22px -12px rgba(76, 194, 255, 0.85);
+  background: var(--accent-strong);
 }
 .btn.primary:hover:not(:disabled) {
-  color: #03121d;
-  background: linear-gradient(180deg, #8ddcff, #38bdf8);
+  color: #fff;
+  background: var(--accent);
 }
 
 .btn.ghost { background: transparent; border-color: var(--line); color: var(--muted); }
 .btn.ghost:hover:not(:disabled) { background: rgba(255, 255, 255, 0.05); color: var(--text-soft); }
 
 .btn.danger { color: var(--bad); border-color: var(--bad-line); background: var(--bad-soft); }
-.btn.danger:hover:not(:disabled) { background: rgba(255, 107, 122, 0.16); color: #ffd7db; }
+.btn.danger:hover:not(:disabled) { background: rgba(229, 96, 107, 0.18); color: #f6c3c8; }
 
-.btn.small { min-height: 30px; padding: 5px 10px; font-size: 12px; border-radius: 8px; }
+.btn.small { min-height: 30px; padding: 5px 10px; font-size: 12px; border-radius: var(--radius-sm); }
 .btn.icon { padding: 7px; min-height: 32px; min-width: 32px; }
 
 .icon-btn {
@@ -231,7 +215,7 @@ code, kbd, pre, samp { font-family: var(--font-mono); }
   width: 34px;
   height: 34px;
   padding: 0;
-  border-radius: 9px;
+  border-radius: var(--radius-sm);
   border: 1px solid var(--line);
   background: rgba(255, 255, 255, 0.035);
   color: var(--muted);
@@ -242,9 +226,8 @@ code, kbd, pre, samp { font-family: var(--font-mono); }
 /* ----------------------------------------------------------------- fields */
 .field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
 .field-label {
-  font-size: 11px;
-  font-weight: 650;
-  letter-spacing: 0.03em;
+  font-size: 12px;
+  font-weight: 500;
   color: var(--muted);
 }
 .input,
@@ -252,9 +235,9 @@ code, kbd, pre, samp { font-family: var(--font-mono); }
 .textarea {
   width: 100%;
   padding: 8px 10px;
-  border-radius: 9px;
+  border-radius: var(--radius-sm);
   border: 1px solid var(--line-strong);
-  background: rgba(4, 9, 15, 0.5);
+  background: rgba(13, 19, 27, 0.55);
   color: var(--text);
   font-size: 12.5px;
   line-height: 1.4;
@@ -263,7 +246,7 @@ code, kbd, pre, samp { font-family: var(--font-mono); }
 .input:focus, .select:focus, .textarea:focus {
   outline: none;
   border-color: var(--accent-line);
-  box-shadow: 0 0 0 3px rgba(76, 194, 255, 0.1);
+  box-shadow: 0 0 0 2px rgba(77, 169, 245, 0.18);
 }
 .select { padding-right: 26px; }
 .textarea { resize: vertical; min-height: 70px; font-family: var(--font-mono); font-size: 12px; }
@@ -276,18 +259,18 @@ code, kbd, pre, samp { font-family: var(--font-mono); }
   display: inline-flex;
   padding: 3px;
   gap: 2px;
-  border-radius: 9px;
+  border-radius: var(--radius-sm);
   border: 1px solid var(--line);
   background: rgba(255, 255, 255, 0.03);
 }
 .seg-btn {
   padding: 5px 10px;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--radius-xs);
   background: transparent;
   color: var(--muted);
   font-size: 11.5px;
-  font-weight: 600;
+  font-weight: 500;
   cursor: pointer;
 }
 .seg-btn.is-active { background: var(--surface-4); color: var(--text); }
@@ -297,7 +280,7 @@ code, kbd, pre, samp { font-family: var(--font-mono); }
   align-items: center;
   gap: 5px;
   padding: 4px 9px;
-  border-radius: 999px;
+  border-radius: var(--radius-xs);
   border: 1px solid var(--line);
   background: rgba(255, 255, 255, 0.03);
   color: var(--muted);
@@ -326,7 +309,7 @@ code, kbd, pre, samp { font-family: var(--font-mono); }
 
 .feedback {
   padding: 9px 11px;
-  border-radius: 9px;
+  border-radius: var(--radius-sm);
   font-size: 12.5px;
   line-height: 1.5;
   border: 1px solid var(--line);

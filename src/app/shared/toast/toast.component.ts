@@ -23,7 +23,7 @@ import { ToastService } from '../../core/toast.service';
         border-radius: 12px; border: 1px solid var(--line-strong);
         background: rgba(13, 22, 34, 0.96); color: var(--text);
         font-size: 13px; font-weight: 550; line-height: 1.4;
-        box-shadow: 0 18px 44px -16px rgba(0, 0, 0, 0.9);
+        box-shadow: 0 4px 18px rgba(0, 0, 0, 0.35);
         animation: toast-in 0.22s ease both;
       }
       @keyframes toast-in { from { opacity: 0; transform: translate(-50%, 8px); } to { opacity: 1; transform: translate(-50%, 0); } }

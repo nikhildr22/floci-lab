@@ -240,7 +240,7 @@ function extractCodeLines(body: string): string[] {
       :host ::ng-deep .rich p:last-child { margin-bottom: 0; }
       :host ::ng-deep .rich ul { margin: 0 0 9px; padding-left: 20px; }
       :host ::ng-deep .rich li { margin: 4px 0; }
-      :host ::ng-deep .rich code { background: rgba(76, 194, 255, 0.1); border: 1px solid rgba(76, 194, 255, 0.18); border-radius: 5px; padding: 1px 5px; color: var(--accent); font-family: var(--font-mono); font-size: 0.92em; overflow-wrap: anywhere; }
+      :host ::ng-deep .rich code { background: rgba(77, 169, 245, 0.1); border: 1px solid rgba(77, 169, 245, 0.18); border-radius: 5px; padding: 1px 5px; color: var(--accent); font-family: var(--font-mono); font-size: 0.92em; overflow-wrap: anywhere; }
     `,
   ],
 })

@@ -321,7 +321,7 @@ type Selection =
         width: min(1140px, 100%); height: min(820px, calc(100dvh - 36px));
         display: flex; flex-direction: column; overflow: hidden;
         animation: floci-rise 0.3s cubic-bezier(0.22, 0.8, 0.3, 1) both;
-        background: linear-gradient(170deg, var(--surface-2), var(--surface));
+        background: var(--surface);
       }
       .dlg-head {
         display: flex; align-items: center; gap: 10px; flex-wrap: wrap;

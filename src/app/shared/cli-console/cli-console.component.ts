@@ -80,7 +80,7 @@ const SUGGESTIONS = ['help', 'floci status', 'floci apps', 'floci inspect hello-
       .transcript {
         margin: 0 12px; height: 190px; overflow: auto; padding: 11px 12px;
         border-radius: var(--radius-sm); border: 1px solid var(--line);
-        background: linear-gradient(180deg, #050b12, #04070c);
+        background: #141b23;
         font-size: 12px; line-height: 1.65; scrollbar-gutter: stable;
       }
       .line { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-soft); }
@@ -100,7 +100,7 @@ const SUGGESTIONS = ['help', 'floci status', 'floci apps', 'floci inspect hello-
         color: var(--text); font-size: 12.5px; padding: 4px 0;
       }
       .prompt-input:focus { outline: none; }
-      .prompt:focus-within { border-color: var(--accent-line); box-shadow: 0 0 0 3px rgba(76, 194, 255, 0.1); }
+      .prompt:focus-within { border-color: var(--accent-line); box-shadow: 0 0 0 2px rgba(77, 169, 245, 0.18); }
       .prompt-input::placeholder { color: var(--muted-2); }
       .hint { padding: 7px 14px 11px; margin: 0; }
     `,

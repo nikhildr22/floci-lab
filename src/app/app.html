@@ -2,9 +2,11 @@
   <header class="topbar">
     <a class="brand" routerLink="/learn" aria-label="Floci Lab home">
       <span class="brand-mark" aria-hidden="true">
-        <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M9 22h13a5 5 0 0 0 .7-9.95A7.5 7.5 0 0 0 8.2 10.4 5.5 5.5 0 0 0 9 22Z"/>
-          <path d="M12 26h8M7 18l-3 3 3 3M25 18l3 3-3 3"/>
+        <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+          <path d="M5 16h22" />
+          <circle cx="8" cy="16" r="3.2" fill="currentColor" stroke="none" />
+          <circle cx="16" cy="16" r="3.2" />
+          <circle cx="24" cy="16" r="3.2" />
         </svg>
       </span>
       <span class="brand-text">
@@ -46,9 +48,12 @@
   </main>
 
   <footer class="foot">
-    <span>Floci AZ emulator · everything runs locally</span>
+    <span>Floci AZ emulator. Everything runs locally.</span>
     <span class="foot-meta">
-      @if (store.state(); as state) { account <code>{{ state.account }}</code> · {{ state.endpoint }} }
+      @if (store.state(); as state) {
+        <span>Account <code>{{ state.account }}</code></span>
+        <span>Endpoint <code>{{ state.endpoint }}</code></span>
+      }
     </span>
   </footer>
 </div>

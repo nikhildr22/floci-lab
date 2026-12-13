@@ -127,7 +127,7 @@ function highlightYaml(escaped: string): string {
       }
       .editor-shell {
         display: flex; height: clamp(260px, 40vh, 380px);
-        background: #050b12; min-width: 0;
+        background: #141b23; min-width: 0;
       }
       .gutter {
         flex: 0 0 44px; overflow: hidden; height: 100%;
@@ -157,14 +157,14 @@ function highlightYaml(escaped: string): string {
         border: 0; outline: none;
       }
       .code-input:focus { outline: none; box-shadow: inset 0 0 0 1px var(--accent-line); }
-      .code-input::selection { background: rgba(76, 194, 255, 0.28); color: transparent; }
+      .code-input::selection { background: rgba(77, 169, 245, 0.28); color: transparent; }
       .hl-key { color: #8ddcff; font-weight: 650; }
       .hl-str { color: #ffd479; }
       .hl-com { color: var(--muted-2); font-style: italic; }
       .hl-var { color: #c4b5fd; font-weight: 650; }
       .hl-num { color: #ff9e7a; }
       .hl-flash {
-        background: rgba(76, 194, 255, 0.22); border-radius: 3px;
+        background: rgba(77, 169, 245, 0.22); border-radius: 3px;
         box-shadow: inset 2px 0 0 var(--accent);
       }
       .editor-error { margin: 10px 12px 12px; }

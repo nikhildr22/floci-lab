@@ -419,7 +419,7 @@ function formatRich(raw: string | undefined | null): string {
       .head-copy { margin-top: 5px; max-width: 46ch; }
       .progress-wrap { display: flex; flex-direction: column; gap: 8px; align-items: flex-end; min-width: 168px; }
       .bar { width: 168px; max-width: 100%; height: 8px; border-radius: 999px; border: 1px solid var(--line-strong); background: rgba(255, 255, 255, 0.04); overflow: hidden; }
-      .bar span { display: block; height: 100%; background: linear-gradient(90deg, var(--accent-strong), var(--accent)); transition: width 0.35s ease; }
+      .bar span { display: block; height: 100%; background: var(--accent-strong); transition: width 0.35s ease; }
       .lesson-list { display: flex; flex-direction: column; gap: 10px; }
       .lesson { display: flex; gap: 12px; align-items: flex-start; width: 100%; padding: 13px; text-align: left; cursor: pointer; color: var(--text); font: inherit; transition: border-color 0.16s ease, transform 0.16s ease, background-color 0.16s ease; }
       .lesson:hover { border-color: var(--accent-line); transform: translateY(-1px); }
@@ -435,15 +435,15 @@ function formatRich(raw: string | undefined | null): string {
       .dots { display: flex; gap: 7px; flex-wrap: wrap; }
       .dot { display: grid; place-items: center; width: 27px; height: 27px; border-radius: 50%; border: 1px solid var(--line-strong); color: var(--muted); font-family: var(--font-mono); font-size: 11px; background: rgba(255, 255, 255, 0.03); }
       .dot.done { border-color: var(--good-line); background: var(--good-soft); color: var(--good); font-weight: 700; }
-      .dot.active { border-color: var(--accent-line); background: var(--accent-soft); color: var(--accent); font-weight: 700; box-shadow: var(--shadow-glow); }
+      .dot.active { border-color: var(--accent-line); background: var(--accent-soft); color: var(--accent); font-weight: 600; }
       .player h3 { font-size: 20px; }
       .rich { color: var(--text-soft); font-size: 14px; line-height: 1.65; }
       :host ::ng-deep .rich p { margin: 0 0 10px; }
       :host ::ng-deep .rich p:last-child { margin-bottom: 0; }
       :host ::ng-deep .rich ul { margin: 0 0 10px; padding-left: 20px; }
       :host ::ng-deep .rich li { margin: 4px 0; }
-      :host ::ng-deep .rich code { background: rgba(76, 194, 255, 0.1); border: 1px solid rgba(76, 194, 255, 0.18); border-radius: 5px; padding: 1px 5px; color: var(--accent); font-size: 0.92em; overflow-wrap: anywhere; }
-      .task { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 13px; border: 1px dashed var(--accent-line); border-radius: var(--radius-md); background: rgba(76, 194, 255, 0.045); }
+      :host ::ng-deep .rich code { background: rgba(77, 169, 245, 0.1); border: 1px solid rgba(77, 169, 245, 0.18); border-radius: 5px; padding: 1px 5px; color: var(--accent); font-size: 0.92em; overflow-wrap: anywhere; }
+      .task { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 13px; border: 1px dashed var(--accent-line); border-radius: var(--radius-md); background: rgba(77, 169, 245, 0.045); }
       .task .form-grid { width: 100%; }
       .actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
       .actions.center { justify-content: center; }
