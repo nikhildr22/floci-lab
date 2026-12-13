@@ -385,6 +385,72 @@ export class LabStore {
     }, 'Abandon message');
   }
 
+  /* ------------------------------------------- service bus explorer extras */
+
+  async sbPurgeQueue(queue: string): Promise<number> {
+    return this.withBusyValue(async () => {
+      const res = await this.api.sbPurgeQueue(queue);
+      await this.applyOrRefresh(res.state);
+      this.log('warn', `Purged ${res.purged} message(s) from queue '${queue}'.`);
+      this.toast.show(`Purged ${res.purged} message(s) from '${queue}'.`, 'warn');
+      return res.purged;
+    }, 'Purge queue');
+  }
+
+  async sbPurgeTopicSubscription(topic: string, subscription: string): Promise<number> {
+    return this.withBusyValue(async () => {
+      const res = await this.api.sbPurgeTopicSubscription(topic, subscription);
+      await this.applyOrRefresh(res.state);
+      this.log('warn', `Purged ${res.purged} message(s) from '${topic}/${subscription}'.`);
+      return res.purged;
+    }, 'Purge subscription');
+  }
+
+  async sbResendDeadLetterQueue(queue: string, messageId: string): Promise<void> {
+    await this.withBusy(async () => {
+      this.applyState(await this.api.sbResendDeadLetterQueue(queue, messageId));
+      this.log('success', `Resent dead-letter ${messageId} to queue '${queue}'.`);
+    }, 'Resend dead letter');
+  }
+
+  async sbResendDeadLetterTopicSubscription(topic: string, subscription: string, messageId: string): Promise<void> {
+    await this.withBusy(async () => {
+      this.applyState(await this.api.sbResendDeadLetterTopicSubscription(topic, subscription, messageId));
+      this.log('success', `Resent dead-letter ${messageId} to '${topic}/${subscription}'.`);
+    }, 'Resend dead letter');
+  }
+
+  async sbCreateSubscription(topic: string, name: string): Promise<void> {
+    await this.withBusy(async () => {
+      this.applyState(await this.api.sbCreateSubscription(topic, name));
+      this.log('success', `Created subscription '${name}' on topic '${topic}'.`);
+      this.toast.show(`Subscription '${name}' created.`, 'good');
+    }, 'Create subscription');
+  }
+
+  async sbDeleteQueue(queue: string): Promise<void> {
+    await this.withBusy(async () => {
+      this.applyState(await this.api.sbDeleteQueue(queue));
+      this.log('warn', `Deleted queue '${queue}'.`);
+      this.toast.show(`Queue '${queue}' deleted.`, 'warn');
+    }, 'Delete queue');
+  }
+
+  async sbDeleteTopic(topic: string): Promise<void> {
+    await this.withBusy(async () => {
+      this.applyState(await this.api.sbDeleteTopic(topic));
+      this.log('warn', `Deleted topic '${topic}'.`);
+      this.toast.show(`Topic '${topic}' deleted.`, 'warn');
+    }, 'Delete topic');
+  }
+
+  async sbDeleteTopicSubscription(topic: string, subscription: string): Promise<void> {
+    await this.withBusy(async () => {
+      this.applyState(await this.api.sbDeleteTopicSubscription(topic, subscription));
+      this.log('warn', `Deleted subscription '${subscription}' on topic '${topic}'.`);
+    }, 'Delete subscription');
+  }
+
   async createEventHub(name: string, partitions?: number): Promise<void> {
     await this.withBusy(async () => {
       this.applyState(await this.api.createEventHub(name, partitions));

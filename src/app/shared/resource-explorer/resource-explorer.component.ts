@@ -13,6 +13,7 @@ import { AppResource, BlobContainer, Deployment, EhEvent, SbMessage } from '../.
 import { WorkspaceUi } from '../../core/workspace-ui.service';
 import { IconComponent } from '../icon/icon.component';
 import { StatusPillComponent } from '../status-pill/status-pill.component';
+import { SbExplorerComponent } from '../sb-explorer/sb-explorer.component';
 
 const STACKS = ['DOTNET-ISOLATED|10.0', 'DOTNET-ISOLATED|8.0', 'NODE|20', 'PYTHON|3.12'] as const;
 const PUBLIC_ACCESS_OPTIONS = ['off', 'blob', 'container'] as const;
@@ -33,11 +34,12 @@ function runtimeFor(stack: string): string {
 
 @Component({
   selector: 'app-resource-explorer',
-  imports: [IconComponent, StatusPillComponent],
+  imports: [IconComponent, StatusPillComponent, SbExplorerComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (store.state(); as state) {
       <div class="stack">
+        <app-sb-explorer [open]="sbExplorerOpen()" (closed)="sbExplorerOpen.set(false)" />
         <!-- ------------------------------------------------------ account -->
         <section class="card pad" aria-label="Account">
           <div class="card-head">
@@ -634,6 +636,10 @@ function runtimeFor(stack: string): string {
           <div class="card-head">
             <span class="section-label"><app-icon name="layers" /> Service Bus</span>
             <span class="badge accent mono">{{ state.serviceBus.namespace }}</span>
+            <span class="spacer"></span>
+            <button class="btn small" type="button" (click)="sbExplorerOpen.set(true)">
+              <app-icon name="layers" /> Service Bus Explorer
+            </button>
           </div>
 
           <form class="inline-form first-form" (submit)="createSbQueue($event)">
@@ -1162,6 +1168,7 @@ export class ResourceExplorerComponent {
   protected readonly kvPermissions: readonly string[] = KV_PERMISSIONS;
 
   protected readonly newName = signal('');
+  protected readonly sbExplorerOpen = signal(false);
   protected readonly newStack = signal<string>('DOTNET-ISOLATED|10.0');
   protected readonly newScriptRoot = signal('');
 

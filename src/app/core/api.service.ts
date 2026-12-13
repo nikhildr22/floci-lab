@@ -33,6 +33,11 @@ export interface CheckResponse {
 /* Data-plane payloads (SPEC §7). `state` is optional: the contract returns
    only the payload for receive/read/show/fire, but a state field is accepted
    when present so LabStore can avoid an extra refresh. */
+export interface SbPurgeResponse {
+  purged: number;
+  state?: LabState;
+}
+
 export interface SbReceiveResponse {
   messages: SbMessage[];
   state?: LabState;
@@ -318,6 +323,77 @@ export class ApiService {
         this.http.post<LabState>(
           `${ApiService.BASE}/sb/topics/${encodeURIComponent(topic)}/subscriptions/${encodeURIComponent(subscription)}/abandon`,
           { lockToken },
+        ),
+      ),
+    );
+  }
+
+  /* ------------------------------------------- service bus explorer extras */
+
+  sbPurgeQueue(queue: string): Promise<SbPurgeResponse> {
+    return this.request(
+      firstValueFrom(this.http.post<SbPurgeResponse>(`${ApiService.BASE}/sb/queues/${encodeURIComponent(queue)}/purge`, {})),
+    );
+  }
+
+  sbPurgeTopicSubscription(topic: string, subscription: string): Promise<SbPurgeResponse> {
+    return this.request(
+      firstValueFrom(
+        this.http.post<SbPurgeResponse>(
+          `${ApiService.BASE}/sb/topics/${encodeURIComponent(topic)}/subscriptions/${encodeURIComponent(subscription)}/purge`,
+          {},
+        ),
+      ),
+    );
+  }
+
+  sbResendDeadLetterQueue(queue: string, messageId: string): Promise<LabState> {
+    return this.request(
+      firstValueFrom(
+        this.http.post<LabState>(
+          `${ApiService.BASE}/sb/queues/${encodeURIComponent(queue)}/deadletters/${encodeURIComponent(messageId)}/resend`,
+          {},
+        ),
+      ),
+    );
+  }
+
+  sbResendDeadLetterTopicSubscription(topic: string, subscription: string, messageId: string): Promise<LabState> {
+    return this.request(
+      firstValueFrom(
+        this.http.post<LabState>(
+          `${ApiService.BASE}/sb/topics/${encodeURIComponent(topic)}/subscriptions/${encodeURIComponent(subscription)}/deadletters/${encodeURIComponent(messageId)}/resend`,
+          {},
+        ),
+      ),
+    );
+  }
+
+  sbCreateSubscription(topic: string, name: string): Promise<LabState> {
+    return this.request(
+      firstValueFrom(
+        this.http.post<LabState>(`${ApiService.BASE}/sb/topics/${encodeURIComponent(topic)}/subscriptions`, { name }),
+      ),
+    );
+  }
+
+  sbDeleteQueue(queue: string): Promise<LabState> {
+    return this.request(
+      firstValueFrom(this.http.delete<LabState>(`${ApiService.BASE}/sb/queues/${encodeURIComponent(queue)}`)),
+    );
+  }
+
+  sbDeleteTopic(topic: string): Promise<LabState> {
+    return this.request(
+      firstValueFrom(this.http.delete<LabState>(`${ApiService.BASE}/sb/topics/${encodeURIComponent(topic)}`)),
+    );
+  }
+
+  sbDeleteTopicSubscription(topic: string, subscription: string): Promise<LabState> {
+    return this.request(
+      firstValueFrom(
+        this.http.delete<LabState>(
+          `${ApiService.BASE}/sb/topics/${encodeURIComponent(topic)}/subscriptions/${encodeURIComponent(subscription)}`,
         ),
       ),
     );

@@ -20,6 +20,8 @@ Legend: `TODO` · `WIP` · `REVIEW` · `DONE`
 | 10 | Resources UI sections for the four services | subagent: ui2 | **DONE** | `resource-explorer`, `api.service.ts`, `lab-store.service.ts` |
 | 11 | 5 new lessons + reference cards (Cosmos/Table/Queue/App Service/identity) | subagent: content2 | **DONE** | `src/app/data/lessons.ts` (11 lessons), `reference.ts` (20 cards) |
 | 12 | Re-validation: dotnet test, validator, build, browser smoke | lead | **DONE** | validator PASS 53/53; build clean; services browser check pass |
+| 13 | Service Bus Explorer UI (namespace tree, message browser, properties, DLQ tab, purge/resend/delete) | lead | **DONE** | `src/app/shared/sb-explorer/**` · browser check pass |
+| 14 | GitHub initial public release + secret scrub | lead | **DONE** | https://github.com/nikhildr22/floci-lab · dev-key placeholder scrubbed, re-validated green |
 
 ## Definition of done
 
@@ -47,6 +49,8 @@ Legend: `TODO` · `WIP` · `REVIEW` · `DONE`
 | Browser services check (CDP) | 11 lessons listed; Blob Storage lesson CLI flow creates container via panel; Resources shows Blob/Service Bus/Event Hubs/Key Vault cards; no console errors |
 | `floci` skill installed (`npx skills add floci-io/floci-cli`) | CLI 1.1.1 via brew; `floci az status` sees running floci-az 0.18.0 :4577 |
 | Design pass (Claude frontend-skills article) | blueprint-grid background, Avenir/serif/mono pairing, staggered rises; build clean, smoke 17/17 |
+| SB Explorer browser check (CDP) | dialog opens from Resources; tree/messages/properties (lock-1) render; build clean |
+| `dotnet test` (explorer backend) | **50 passed, 0 failed** (purge, DLQ resend+reason, delete entity) |
 
 ## Subagent ledger
 
