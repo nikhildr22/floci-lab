@@ -6,6 +6,7 @@ import {
   AppPatch,
   Check,
   CliResult,
+  CosmosItem,
   EhEvent,
   InvokeResult,
   LabState,
@@ -17,6 +18,7 @@ import {
   RunStep,
   SbMessage,
   SetupOp,
+  TableEntity,
   CheckResult,
 } from './models';
 
@@ -166,15 +168,32 @@ export class LabStore {
     }, 'Reset lab');
   }
 
-  private async withBusy(fn: () => Promise<void>, context: string): Promise<void> {
-    if (this._busy()) return;
+  private async withBusy(fn: () => Promise<void>, context: string): Promise<boolean> {
+    if (this._busy()) {
+      /* Never swallow silently: a skipped action that looks successful is how
+         "I clicked Abandon and nothing happened" bugs hide. Callers that care
+         (SB settle, below) can check the boolean and refresh state. */
+      this.log('warn', `${context} skipped — another lab operation is already in progress.`);
+      return false;
+    }
     this._busy.set(true);
     try {
       await fn();
+      return true;
     } catch (err) {
       throw this.fail(context, err);
     } finally {
       this._busy.set(false);
+    }
+  }
+
+  /** Best-effort state refresh after a failed/skipped settle, so the UI never
+   *  keeps acting on a lock token the server has already expired or settled. */
+  private async refreshQuietly(): Promise<void> {
+    try {
+      this.applyState(await this.api.getState());
+    } catch {
+      /* The original failure was already logged/toasted; stale state is acceptable. */
     }
   }
 
@@ -340,49 +359,86 @@ export class LabStore {
   }
 
   async sbReceiveQueue(queue: string, max?: number): Promise<SbMessage[]> {
-    return this.withBusyValue(async () => {
-      const res = await this.api.sbReceiveQueue(queue, max);
-      await this.applyOrRefresh(res.state);
-      this.log('info', `Received ${res.messages.length} message(s) from queue '${queue}'.`);
-      return res.messages;
-    }, 'Receive from queue');
+    try {
+      return await this.withBusyValue(async () => {
+        const res = await this.api.sbReceiveQueue(queue, max);
+        await this.applyOrRefresh(res.state);
+        this.log('info', `Received ${res.messages.length} message(s) from queue '${queue}'.`);
+        return res.messages;
+      }, 'Receive from queue');
+    } catch (err) {
+      await this.refreshQuietly();
+      throw err;
+    }
   }
 
   async sbReceiveTopicSubscription(topic: string, subscription: string, max?: number): Promise<SbMessage[]> {
-    return this.withBusyValue(async () => {
-      const res = await this.api.sbReceiveTopicSubscription(topic, subscription, max);
-      await this.applyOrRefresh(res.state);
-      this.log('info', `Received ${res.messages.length} message(s) from '${topic}/${subscription}'.`);
-      return res.messages;
-    }, 'Receive from subscription');
+    try {
+      return await this.withBusyValue(async () => {
+        const res = await this.api.sbReceiveTopicSubscription(topic, subscription, max);
+        await this.applyOrRefresh(res.state);
+        this.log('info', `Received ${res.messages.length} message(s) from '${topic}/${subscription}'.`);
+        return res.messages;
+      }, 'Receive from subscription');
+    } catch (err) {
+      await this.refreshQuietly();
+      throw err;
+    }
   }
 
+  /* Settle (complete/abandon) is token-sensitive: if the token turned out to be
+     stale/expired, or the call was skipped while busy, re-read server state so
+     the UI drops the dead lock instead of offering it forever. */
   async sbCompleteQueue(queue: string, lockToken: string): Promise<void> {
-    await this.withBusy(async () => {
-      this.applyState(await this.api.sbCompleteQueue(queue, lockToken));
-      this.log('success', `Completed message on queue '${queue}' (lock ${lockToken}).`);
-    }, 'Complete message');
+    try {
+      const ran = await this.withBusy(async () => {
+        this.applyState(await this.api.sbCompleteQueue(queue, lockToken));
+        this.log('success', `Completed message on queue '${queue}' (lock ${lockToken}).`);
+      }, 'Complete message');
+      if (!ran) await this.refreshQuietly();
+    } catch (err) {
+      await this.refreshQuietly();
+      throw err;
+    }
   }
 
   async sbAbandonQueue(queue: string, lockToken: string): Promise<void> {
-    await this.withBusy(async () => {
-      this.applyState(await this.api.sbAbandonQueue(queue, lockToken));
-      this.log('info', `Abandoned message on queue '${queue}' (lock ${lockToken}).`);
-    }, 'Abandon message');
+    try {
+      const ran = await this.withBusy(async () => {
+        this.applyState(await this.api.sbAbandonQueue(queue, lockToken));
+        this.log('info', `Abandoned message on queue '${queue}' (lock ${lockToken}).`);
+      }, 'Abandon message');
+      if (!ran) await this.refreshQuietly();
+    } catch (err) {
+      await this.refreshQuietly();
+      throw err;
+    }
   }
 
   async sbCompleteTopicSubscription(topic: string, subscription: string, lockToken: string): Promise<void> {
-    await this.withBusy(async () => {
-      this.applyState(await this.api.sbCompleteTopicSubscription(topic, subscription, lockToken));
-      this.log('success', `Completed message on '${topic}/${subscription}' (lock ${lockToken}).`);
-    }, 'Complete message');
+    try {
+      const ran = await this.withBusy(async () => {
+        this.applyState(await this.api.sbCompleteTopicSubscription(topic, subscription, lockToken));
+        this.log('success', `Completed message on '${topic}/${subscription}' (lock ${lockToken}).`);
+      }, 'Complete message');
+      if (!ran) await this.refreshQuietly();
+    } catch (err) {
+      await this.refreshQuietly();
+      throw err;
+    }
   }
 
   async sbAbandonTopicSubscription(topic: string, subscription: string, lockToken: string): Promise<void> {
-    await this.withBusy(async () => {
-      this.applyState(await this.api.sbAbandonTopicSubscription(topic, subscription, lockToken));
-      this.log('info', `Abandoned message on '${topic}/${subscription}' (lock ${lockToken}).`);
-    }, 'Abandon message');
+    try {
+      const ran = await this.withBusy(async () => {
+        this.applyState(await this.api.sbAbandonTopicSubscription(topic, subscription, lockToken));
+        this.log('info', `Abandoned message on '${topic}/${subscription}' (lock ${lockToken}).`);
+      }, 'Abandon message');
+      if (!ran) await this.refreshQuietly();
+    } catch (err) {
+      await this.refreshQuietly();
+      throw err;
+    }
   }
 
   /* ------------------------------------------- service bus explorer extras */
@@ -514,6 +570,163 @@ export class LabStore {
       this.applyState(await this.api.kvGrant(vault, principal, permissions));
       this.log('success', `Granted ${permissions.join(', ')} on vault '${vault}' to '${principal}'.`);
     }, 'Grant vault access');
+  }
+
+  /* ---------------------------------------------- cosmos db + tables (§8) */
+
+  /** True for a 404-shaped failure (status preserved by ApiService's
+   *  requestWithStatus, with a message heuristic as fallback). */
+  private isNotFoundError(err: unknown): boolean {
+    const status = (err as { status?: unknown } | null)?.status;
+    if (status === 404) return true;
+    const message = err instanceof Error ? err.message : '';
+    return /404|not found|no such|does not exist|missing/i.test(message);
+  }
+
+  async cosmosCreateDb(name: string): Promise<void> {
+    await this.withBusy(async () => {
+      this.applyState(await this.api.cosmosCreateDb(name));
+      this.log('success', `Created Cosmos DB database '${name}'.`);
+      this.toast.show(`Cosmos database '${name}' created.`, 'good');
+    }, 'Create Cosmos database');
+  }
+
+  async cosmosCreateContainer(db: string, name: string, partitionKeyPath?: string): Promise<void> {
+    await this.withBusy(async () => {
+      this.applyState(await this.api.cosmosCreateContainer(db, name, partitionKeyPath));
+      this.log('success', `Created Cosmos container '${name}' in database '${db}' (pk ${partitionKeyPath ?? '/category'}).`);
+      this.toast.show(`Container '${name}' created.`, 'good');
+    }, 'Create Cosmos container');
+  }
+
+  async cosmosCreateItem(
+    db: string,
+    container: string,
+    id: string,
+    partitionKey: string,
+    body: string,
+    upsert?: boolean,
+  ): Promise<void> {
+    await this.withBusy(async () => {
+      this.applyState(await this.api.cosmosCreateItem(db, container, id, partitionKey, body, upsert));
+      this.log('success', `${upsert ? 'Upserted' : 'Created'} Cosmos item '${id}' (pk ${partitionKey}) in '${db}/${container}'.`);
+    }, 'Create Cosmos item');
+  }
+
+  /** PUT replace/upsert (supports an If-Match etag; 412 on a stale etag). */
+  async cosmosUpsertItem(
+    db: string,
+    container: string,
+    id: string,
+    partitionKey: string,
+    body: string,
+    ifMatch?: string,
+  ): Promise<void> {
+    await this.withBusy(async () => {
+      this.applyState(await this.api.cosmosReplaceItem(db, container, id, partitionKey, body, ifMatch));
+      this.log('success', `Upserted Cosmos item '${id}' (pk ${partitionKey}) in '${db}/${container}'${ifMatch ? ` (ifMatch ${ifMatch})` : ''}.`);
+    }, 'Upsert Cosmos item');
+  }
+
+  /** Returns the item, or null when it does not exist (404 → warn log only,
+   *  no toast — mirroring a point read you expect to probe). Never throws. */
+  async cosmosGetItem(
+    db: string,
+    container: string,
+    id: string,
+    partitionKey: string,
+  ): Promise<CosmosItem | null> {
+    this._busy.set(true);
+    try {
+      const res = await this.api.cosmosGetItem(db, container, id, partitionKey);
+      if (res.state) this.applyState(res.state);
+      this.log('success', `Read Cosmos item '${id}' (pk ${partitionKey}) from '${db}/${container}' (etag ${res.item.etag}).`);
+      return res.item;
+    } catch (err) {
+      if (this.isNotFoundError(err)) {
+        this.log('warn', `Cosmos item '${id}' (pk ${partitionKey}) not found in '${db}/${container}'.`);
+        return null;
+      }
+      this.fail('Get Cosmos item', err);
+      return null;
+    } finally {
+      this._busy.set(false);
+    }
+  }
+
+  async cosmosDeleteItem(db: string, container: string, id: string, partitionKey: string): Promise<void> {
+    await this.withBusy(async () => {
+      this.applyState(await this.api.cosmosDeleteItem(db, container, id, partitionKey));
+      this.log('warn', `Deleted Cosmos item '${id}' (pk ${partitionKey}) from '${db}/${container}'.`);
+    }, 'Delete Cosmos item');
+  }
+
+  async cosmosQuery(db: string, container: string, where?: string): Promise<CosmosItem[]> {
+    return this.withBusyValue(async () => {
+      const res = await this.api.cosmosQuery(db, container, where);
+      if (res.state) this.applyState(res.state);
+      this.log('info', `Queried '${db}/${container}'${where ? ` where ${where}` : ''}: ${res.count} item(s).`);
+      return res.items;
+    }, 'Query Cosmos items');
+  }
+
+  async tableCreate(name: string): Promise<void> {
+    await this.withBusy(async () => {
+      this.applyState(await this.api.createTable(name));
+      this.log('success', `Created table '${name}'.`);
+      this.toast.show(`Table '${name}' created.`, 'good');
+    }, 'Create table');
+  }
+
+  async tableUpsertEntity(
+    table: string,
+    partitionKey: string,
+    rowKey: string,
+    properties: Record<string, string>,
+    upsert?: boolean,
+    ifMatch?: string,
+  ): Promise<void> {
+    await this.withBusy(async () => {
+      this.applyState(await this.api.tableUpsertEntity(table, partitionKey, rowKey, properties, upsert, ifMatch));
+      this.log('success', `Upserted entity (pk ${partitionKey}, rk ${rowKey}) in table '${table}'.`);
+    }, 'Upsert table entity');
+  }
+
+  async tableDeleteEntity(table: string, partitionKey: string, rowKey: string): Promise<void> {
+    await this.withBusy(async () => {
+      this.applyState(await this.api.tableDeleteEntity(table, partitionKey, rowKey));
+      this.log('warn', `Deleted entity (pk ${partitionKey}, rk ${rowKey}) from table '${table}'.`);
+    }, 'Delete table entity');
+  }
+
+  async tableListEntities(table: string, partitionKey?: string): Promise<TableEntity[]> {
+    return this.withBusyValue(async () => {
+      const res = await this.api.tableListEntities(table, partitionKey);
+      if (res.state) this.applyState(res.state);
+      this.log('info', `Listed ${res.entities.length} entit${res.entities.length === 1 ? 'y' : 'ies'} in table '${table}'${partitionKey ? ` (pk ${partitionKey})` : ''}.`);
+      return res.entities;
+    }, 'List table entities');
+  }
+
+  /** Returns the entity, or null when it does not exist (404 → warn log only,
+   *  no toast). Never throws. */
+  async tableGetEntity(table: string, partitionKey: string, rowKey: string): Promise<TableEntity | null> {
+    this._busy.set(true);
+    try {
+      const res = await this.api.tableGetEntity(table, partitionKey, rowKey);
+      if (res.state) this.applyState(res.state);
+      this.log('success', `Read entity (pk ${partitionKey}, rk ${rowKey}) from table '${table}' (etag ${res.entity.etag}).`);
+      return res.entity;
+    } catch (err) {
+      if (this.isNotFoundError(err)) {
+        this.log('warn', `Entity (pk ${partitionKey}, rk ${rowKey}) not found in table '${table}'.`);
+        return null;
+      }
+      this.fail('Get table entity', err);
+      return null;
+    } finally {
+      this._busy.set(false);
+    }
   }
 
   async addFunction(app: string, name: string, trigger?: string, methods?: string[]): Promise<void> {

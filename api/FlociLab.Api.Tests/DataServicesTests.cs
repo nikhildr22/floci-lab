@@ -219,6 +219,293 @@ public class DataServicesTests
         Assert.Equal("$Default", topic.Subscriptions[0].Name);
     }
 
+    /* ------------------------------------------- peek-lock lifecycle + expiry */
+
+    private static void ExpireLock(SbMessage message) =>
+        message.LockedUntilUtc = DateTime.UtcNow.AddMinutes(-1).ToString("o");
+
+    [Fact]
+    public void SbLifecycle_LockInvisibilityAbandonRedeliveryComplete()
+    {
+        var state = LabEngine.FreshState();
+        DataServices.CreateQueue(state, "jobs");
+        DataServices.SendToQueue(state, "jobs", "first");
+        DataServices.SendToQueue(state, "jobs", "second");
+
+        var before = DateTime.UtcNow;
+        var first = Assert.Single(DataServices.ReceiveFromQueue(state, "jobs"));
+        var after = DateTime.UtcNow;
+        Assert.Equal("first", first.Body);
+        Assert.Equal(1, first.DeliveryCount);
+        Assert.Equal("you", first.LockedBy);
+        Assert.False(string.IsNullOrWhiteSpace(first.LockToken));
+        // Receive stamps a ~30s peek-lock expiry (real Service Bus default).
+        Assert.False(string.IsNullOrWhiteSpace(first.LockedUntilUtc));
+        var until = DateTime.Parse(first.LockedUntilUtc!, System.Globalization.CultureInfo.InvariantCulture,
+            System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal);
+        Assert.True(until >= before.AddSeconds(29) && until <= after.AddSeconds(31),
+            $"lockedUntilUtc {until:o} should be ~30s after receive");
+
+        // Locked messages are invisible to the next receiver; with both locked, empty.
+        var second = Assert.Single(DataServices.ReceiveFromQueue(state, "jobs"));
+        Assert.Equal("second", second.Body);
+        Assert.Empty(DataServices.ReceiveFromQueue(state, "jobs"));
+
+        // Abandon unlocks without touching deliveryCount; the DTO carries expiry too.
+        // (Received messages are live references, so capture the token string first.)
+        var firstToken = first.LockToken;
+        var (abandoned, dead) = DataServices.AbandonInQueue(state, "jobs", firstToken);
+        Assert.False(dead);
+        Assert.Null(abandoned.LockToken);
+        Assert.Null(abandoned.LockedBy);
+        Assert.Null(abandoned.LockedUntilUtc);
+        Assert.Equal(1, abandoned.DeliveryCount);
+        Assert.Equal(2, DataServices.FindQueue(state, "jobs")!.Messages.Count);
+
+        // Redelivery: same message, deliveryCount rises, fresh token + expiry.
+        var redelivered = Assert.Single(DataServices.ReceiveFromQueue(state, "jobs"));
+        Assert.Equal("first", redelivered.Body);
+        Assert.Equal(2, redelivered.DeliveryCount);
+        Assert.NotEqual(firstToken, redelivered.LockToken);
+        Assert.False(string.IsNullOrWhiteSpace(redelivered.LockedUntilUtc));
+
+        // Complete removes exactly the locked message.
+        DataServices.CompleteInQueue(state, "jobs", redelivered.LockToken);
+        var queue = DataServices.FindQueue(state, "jobs")!;
+        var remaining = Assert.Single(queue.Messages);
+        Assert.Equal("second", remaining.Body);
+        DataServices.CompleteInQueue(state, "jobs", second.LockToken);
+        Assert.Empty(queue.Messages);
+        Assert.Empty(queue.DeadLetters);
+    }
+
+    [Fact]
+    public void SbAbandon_PreservesFifoOrder()
+    {
+        var state = LabEngine.FreshState();
+        DataServices.CreateQueue(state, "jobs");
+        DataServices.SendToQueue(state, "jobs", "a");
+        DataServices.SendToQueue(state, "jobs", "b");
+        DataServices.SendToQueue(state, "jobs", "c");
+
+        // Abandon the head: it is the next delivery again, ahead of b and c.
+        var a1 = Assert.Single(DataServices.ReceiveFromQueue(state, "jobs"));
+        DataServices.AbandonInQueue(state, "jobs", a1.LockToken);
+        var a2 = Assert.Single(DataServices.ReceiveFromQueue(state, "jobs"));
+        Assert.Equal("a", a2.Body);
+        Assert.Equal(2, a2.DeliveryCount);
+
+        // Lock everything, abandon only the middle: it is the next delivery.
+        var b1 = Assert.Single(DataServices.ReceiveFromQueue(state, "jobs"));
+        var c1 = Assert.Single(DataServices.ReceiveFromQueue(state, "jobs"));
+        Assert.Equal("b", b1.Body);
+        Assert.Equal("c", c1.Body);
+        DataServices.AbandonInQueue(state, "jobs", b1.LockToken);
+        var b2 = Assert.Single(DataServices.ReceiveFromQueue(state, "jobs"));
+        Assert.Equal("b", b2.Body);
+        Assert.Equal(2, b2.DeliveryCount);
+    }
+
+    [Fact]
+    public void SbSettle_TokenMisuse_ErrorsAndLeavesStateUntouched()
+    {
+        var state = LabEngine.FreshState();
+        DataServices.CreateQueue(state, "jobs");
+        DataServices.CreateQueue(state, "other");
+        DataServices.SendToQueue(state, "jobs", "mine");
+        DataServices.SendToQueue(state, "other", "theirs");
+
+        var mine = Assert.Single(DataServices.ReceiveFromQueue(state, "jobs"));
+        var theirs = Assert.Single(DataServices.ReceiveFromQueue(state, "other"));
+        // Capture token strings: received messages are live references that
+        // abandon/complete mutate (clearing LockToken on the same object).
+        var mineToken = mine.LockToken!;
+        var theirsToken = theirs.LockToken!;
+
+        // Empty, bogus and foreign-queue tokens all fail clearly.
+        Assert.Throws<LabException>(() => DataServices.AbandonInQueue(state, "jobs", " "));
+        var bogus = Assert.Throws<NotFoundException>(() => DataServices.CompleteInQueue(state, "jobs", "lock-nope"));
+        Assert.Contains("lock-nope", bogus.Message);
+        Assert.Contains("queue 'jobs'", bogus.Message);
+        Assert.Throws<NotFoundException>(() => DataServices.CompleteInQueue(state, "jobs", theirsToken));
+        Assert.Throws<NotFoundException>(() => DataServices.AbandonInQueue(state, "jobs", theirsToken));
+
+        // Failed settles changed nothing: my lock is still the live one.
+        var queue = DataServices.FindQueue(state, "jobs")!;
+        var locked = Assert.Single(queue.Messages);
+        Assert.Equal(mineToken, locked.LockToken);
+        Assert.Equal(1, locked.DeliveryCount);
+
+        // Double-abandon / double-complete: the second settle of a token fails.
+        var (_, dead) = DataServices.AbandonInQueue(state, "jobs", mineToken);
+        Assert.False(dead);
+        Assert.Throws<NotFoundException>(() => DataServices.AbandonInQueue(state, "jobs", mineToken));
+
+        // Stale token (superseded by a re-receive) must not complete the message.
+        var again = Assert.Single(DataServices.ReceiveFromQueue(state, "jobs"));
+        var againToken = again.LockToken!;
+        Assert.NotEqual(mineToken, againToken);
+        Assert.Throws<NotFoundException>(() => DataServices.CompleteInQueue(state, "jobs", mineToken));
+        Assert.Single(DataServices.FindQueue(state, "jobs")!.Messages);
+        DataServices.CompleteInQueue(state, "jobs", againToken);
+        Assert.Throws<NotFoundException>(() => DataServices.CompleteInQueue(state, "jobs", againToken));
+    }
+
+    [Fact]
+    public void SbLockExpiry_UnlocksWithoutDeliveryCountChangeOrDeadLetter()
+    {
+        var state = LabEngine.FreshState();
+        DataServices.CreateQueue(state, "jobs");
+        DataServices.SendToQueue(state, "jobs", "poison");
+
+        // Two abandon cycles bring deliveryCount to 2 (below the DLQ threshold).
+        for (var i = 0; i < 2; i++)
+        {
+            var r = Assert.Single(DataServices.ReceiveFromQueue(state, "jobs"));
+            DataServices.AbandonInQueue(state, "jobs", r.LockToken);
+        }
+
+        // Third delivery: let the lock expire instead of abandoning.
+        var third = Assert.Single(DataServices.ReceiveFromQueue(state, "jobs"));
+        Assert.Equal(3, third.DeliveryCount);
+        ExpireLock(third);
+        Assert.Equal(1, DataServices.UnlockExpiredLocks(state));
+
+        // Expiry unlocked it in place: no deliveryCount bump, no dead-letter —
+        // DLQ at deliveryCount >= 3 stays the abandon rule (SPEC §7.2).
+        var queue = DataServices.FindQueue(state, "jobs")!;
+        var message = Assert.Single(queue.Messages);
+        Assert.Null(message.LockToken);
+        Assert.Null(message.LockedBy);
+        Assert.Null(message.LockedUntilUtc);
+        Assert.Equal(3, message.DeliveryCount);
+        Assert.Empty(queue.DeadLetters);
+
+        // It can be received again (deliveryCount 4), and abandoning THAT dead-letters.
+        var fourth = Assert.Single(DataServices.ReceiveFromQueue(state, "jobs"));
+        Assert.Equal(4, fourth.DeliveryCount);
+        var (_, deadLettered) = DataServices.AbandonInQueue(state, "jobs", fourth.LockToken);
+        Assert.True(deadLettered);
+        Assert.Single(DataServices.FindQueue(state, "jobs")!.DeadLetters);
+    }
+
+    [Fact]
+    public void SbLockExpiry_OnReceivePath_AndStateDto()
+    {
+        var state = LabEngine.FreshState();
+        DataServices.CreateQueue(state, "jobs");
+        DataServices.SendToQueue(state, "jobs", "a");
+        DataServices.SendToQueue(state, "jobs", "b");
+        var a1 = Assert.Single(DataServices.ReceiveFromQueue(state, "jobs"));
+        var b1 = Assert.Single(DataServices.ReceiveFromQueue(state, "jobs"));
+        ExpireLock(a1);
+        ExpireLock(b1);
+
+        // No explicit unlock call: receive releases expired locks first, then
+        // takes the oldest (a) with a fresh token; b is unlocked, count intact.
+        var a2 = Assert.Single(DataServices.ReceiveFromQueue(state, "jobs"));
+        Assert.Equal("a", a2.Body);
+        Assert.Equal(2, a2.DeliveryCount);
+        var queue = DataServices.FindQueue(state, "jobs")!;
+        var bNow = queue.Messages.Single(m => m.Body == "b");
+        Assert.Null(bNow.LockToken);
+        Assert.Equal(1, bNow.DeliveryCount);
+
+        // The state DTO is also a read path: cloning releases expired locks,
+        // so a DTO reader never sees a timed-out lock as live.
+        ExpireLock(a2);
+        var dto = LabEngine.CloneRedacted(state);
+        var dtoA = dto.ServiceBus.Queues[0].Messages.Single(m => m.Body == "a");
+        Assert.Null(dtoA.LockToken);
+        Assert.Null(dtoA.LockedUntilUtc);
+        Assert.Equal(2, dtoA.DeliveryCount);
+        Assert.Null(queue.Messages.Single(m => m.Body == "a").LockToken); // live state too (lazy)
+    }
+
+    [Fact]
+    public void SbLockExpiry_ExpiredToken_SettleExplainsExpiry()
+    {
+        var state = LabEngine.FreshState();
+        DataServices.CreateQueue(state, "jobs");
+        DataServices.SendToQueue(state, "jobs", "task");
+        var received = Assert.Single(DataServices.ReceiveFromQueue(state, "jobs"));
+        var token = received.LockToken!;
+        ExpireLock(received);
+
+        var completeError = Assert.Throws<NotFoundException>(() => DataServices.CompleteInQueue(state, "jobs", token));
+        Assert.Contains("expired", completeError.Message);
+        Assert.Contains(token, completeError.Message);
+
+        // The expiry already unlocked it, so abandon reports the same story.
+        var abandonError = Assert.Throws<NotFoundException>(() => DataServices.AbandonInQueue(state, "jobs", token));
+        Assert.Contains("expired", abandonError.Message);
+
+        var queue = DataServices.FindQueue(state, "jobs")!;
+        var message = Assert.Single(queue.Messages);
+        Assert.Null(message.LockToken);
+        Assert.Equal(1, message.DeliveryCount);
+    }
+
+    [Fact]
+    public void SbTopicSubscription_LocksIndependent_AndLockTokensGloballyUnique()
+    {
+        var state = LabEngine.FreshState();
+        DataServices.CreateTopic(state, "orders", ["billing", "shipping"]);
+        DataServices.CreateQueue(state, "jobs");
+        DataServices.SendToTopic(state, "orders", "order-42");
+        DataServices.SendToQueue(state, "jobs", "side-task");
+
+        var billing1 = Assert.Single(DataServices.ReceiveFromSubscription(state, "orders", "billing"));
+        var shipping1 = Assert.Single(DataServices.ReceiveFromSubscription(state, "orders", "shipping"));
+        var queued = Assert.Single(DataServices.ReceiveFromQueue(state, "jobs"));
+        // Capture token strings before abandon mutates the live message objects.
+        var billing1Token = billing1.LockToken;
+        var shipping1Token = shipping1.LockToken;
+        var queuedToken = queued.LockToken;
+
+        // Abandoning billing must not touch shipping's copy or its lock.
+        DataServices.AbandonInSubscription(state, "orders", "billing", billing1Token);
+        var topic = DataServices.FindTopic(state, "orders")!;
+        var shippingCopy = Assert.Single(topic.Subscriptions.Single(s => s.Name == "shipping").Messages);
+        Assert.Equal(shipping1Token, shippingCopy.LockToken);
+        // Billing's (now dead) token cannot complete shipping's copy.
+        Assert.Throws<NotFoundException>(() =>
+            DataServices.CompleteInSubscription(state, "orders", "shipping", billing1Token));
+
+        var billing2 = Assert.Single(DataServices.ReceiveFromSubscription(state, "orders", "billing"));
+        Assert.Equal(2, billing2.DeliveryCount);
+
+        // One global counter: no token is ever reused across queues/topics/subs.
+        var tokens = new[] { billing1Token, shipping1Token, queuedToken, billing2.LockToken };
+        Assert.All(tokens, t => Assert.False(string.IsNullOrWhiteSpace(t)));
+        Assert.Equal(tokens.Length, tokens.Distinct().Count());
+    }
+
+    [Fact]
+    public void Cli_SbReceiveShowsLockExpiry_AndAbandonExpiredTokenExplains()
+    {
+        var state = LabEngine.FreshState();
+        DataServices.CreateQueue(state, "jobs");
+        DataServices.SendToQueue(state, "jobs", "cli-task");
+
+        var (received, exit) = CliRunner.Run(state, "floci sb receive jobs");
+        Assert.Equal(0, exit);
+        var line = Assert.Single(received);
+        Assert.Contains("lockedUntilUtc=", line);
+        Assert.Contains("deliveryCount=1", line);
+
+        var message = DataServices.FindQueue(state, "jobs")!.Messages[0];
+        var token = message.LockToken!;
+        ExpireLock(message);
+        var (abandonLines, abandonExit) = CliRunner.Run(state, $"floci sb abandon jobs {token}");
+        Assert.Equal(1, abandonExit);
+        Assert.Contains(abandonLines, l => l.Contains("expired"));
+
+        var (again, againExit) = CliRunner.Run(state, "floci sb receive jobs");
+        Assert.Equal(0, againExit);
+        Assert.Contains("deliveryCount=2", Assert.Single(again));
+    }
+
     /* -------------------------------------------------------------- event hubs */
 
     [Fact]

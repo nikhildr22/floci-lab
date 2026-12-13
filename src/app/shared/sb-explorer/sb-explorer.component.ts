@@ -283,6 +283,10 @@ type Selection =
                                 <button type="button" class="icon-btn mini" title="Copy lock token" (click)="copy(msg.lockToken!)"><app-icon name="copy" /></button>
                               }
                             </dd>
+                            @if (msg.lockToken) {
+                              <dt>Lock expires</dt>
+                              <dd class="mono">{{ msg.lockedUntilUtc ? fullTime(msg.lockedUntilUtc) : '—' }}</dd>
+                            }
                             @if (msg.deadLetterReason) {
                               <dt>Dead-letter reason</dt><dd class="mono warn-text">{{ msg.deadLetterReason }}</dd>
                             }
@@ -573,8 +577,18 @@ export class SbExplorerComponent {
     const body = this.sendBody().trim();
     const sel = this.selection();
     if (!body || !sel || sel.kind === 'topic') return;
-    if (sel.kind === 'queue') await this.store.sbSendQueue(sel.name, body);
-    this.sendBody.set('');
+    try {
+      if (sel.kind === 'queue') {
+        await this.store.sbSendQueue(sel.name, body);
+      } else {
+        /* Subscriptions cannot be sent to directly: publishing to the topic
+           fans a copy out to this subscription (and every other one). */
+        await this.store.sbSendTopic(sel.topic, body);
+      }
+      this.sendBody.set('');
+    } catch {
+      /* LabStore already logged + toasted the failure. */
+    }
   }
 
   protected async sendToTopic(event: Event): Promise<void> {
@@ -589,24 +603,32 @@ export class SbExplorerComponent {
   protected async receiveOldest(): Promise<void> {
     const sel = this.selection();
     if (!sel || sel.kind === 'topic') return;
-    const messages =
-      sel.kind === 'queue'
-        ? await this.store.sbReceiveQueue(sel.name, 1)
-        : await this.store.sbReceiveTopicSubscription(sel.topic, sel.sub, 1);
-    if (messages[0]) this.selectedMessageId.set(messages[0].id);
+    try {
+      const messages =
+        sel.kind === 'queue'
+          ? await this.store.sbReceiveQueue(sel.name, 1)
+          : await this.store.sbReceiveTopicSubscription(sel.topic, sel.sub, 1);
+      if (messages[0]) this.selectedMessageId.set(messages[0].id);
+    } catch {
+      /* LabStore already logged + toasted the failure. */
+    }
   }
 
   protected async receiveAndDelete(): Promise<void> {
     const sel = this.selection();
     if (!sel || sel.kind === 'topic') return;
-    const messages =
-      sel.kind === 'queue'
-        ? await this.store.sbReceiveQueue(sel.name, 1)
-        : await this.store.sbReceiveTopicSubscription(sel.topic, sel.sub, 1);
-    const first = messages[0];
-    if (!first?.lockToken) return;
-    if (sel.kind === 'queue') await this.store.sbCompleteQueue(sel.name, first.lockToken);
-    else await this.store.sbCompleteTopicSubscription(sel.topic, sel.sub, first.lockToken);
+    try {
+      const messages =
+        sel.kind === 'queue'
+          ? await this.store.sbReceiveQueue(sel.name, 1)
+          : await this.store.sbReceiveTopicSubscription(sel.topic, sel.sub, 1);
+      const first = messages[0];
+      if (!first?.lockToken) return;
+      if (sel.kind === 'queue') await this.store.sbCompleteQueue(sel.name, first.lockToken);
+      else await this.store.sbCompleteTopicSubscription(sel.topic, sel.sub, first.lockToken);
+    } catch {
+      /* LabStore already logged + toasted the failure. */
+    }
   }
 
   protected async purgeEntity(): Promise<void> {
@@ -627,18 +649,33 @@ export class SbExplorerComponent {
     this.selection.set(null);
   }
 
+  /** Token from the live state entity, not the (possibly stale) row copy. */
+  private freshLockToken(msg: SbMessage): string | null {
+    return this.activeEntity()?.messages.find((m) => m.id === msg.id)?.lockToken ?? msg.lockToken ?? null;
+  }
+
   protected async completeActive(msg: SbMessage): Promise<void> {
     const sel = this.selection();
-    if (!sel || sel.kind === 'topic' || !msg.lockToken) return;
-    if (sel.kind === 'queue') await this.store.sbCompleteQueue(sel.name, msg.lockToken);
-    else await this.store.sbCompleteTopicSubscription(sel.topic, sel.sub, msg.lockToken);
+    const lockToken = this.freshLockToken(msg);
+    if (!sel || sel.kind === 'topic' || !lockToken) return;
+    try {
+      if (sel.kind === 'queue') await this.store.sbCompleteQueue(sel.name, lockToken);
+      else await this.store.sbCompleteTopicSubscription(sel.topic, sel.sub, lockToken);
+    } catch {
+      /* LabStore already logged + toasted the failure (and refreshed state). */
+    }
   }
 
   protected async abandonActive(msg: SbMessage): Promise<void> {
     const sel = this.selection();
-    if (!sel || sel.kind === 'topic' || !msg.lockToken) return;
-    if (sel.kind === 'queue') await this.store.sbAbandonQueue(sel.name, msg.lockToken);
-    else await this.store.sbAbandonTopicSubscription(sel.topic, sel.sub, msg.lockToken);
+    const lockToken = this.freshLockToken(msg);
+    if (!sel || sel.kind === 'topic' || !lockToken) return;
+    try {
+      if (sel.kind === 'queue') await this.store.sbAbandonQueue(sel.name, lockToken);
+      else await this.store.sbAbandonTopicSubscription(sel.topic, sel.sub, lockToken);
+    } catch {
+      /* LabStore already logged + toasted the failure (and refreshed state). */
+    }
   }
 
   protected async resendDeadLetter(msg: SbMessage): Promise<void> {

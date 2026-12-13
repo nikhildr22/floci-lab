@@ -460,11 +460,15 @@ upload/list/get/delete blob. CLI: `floci storage container create <name> [--publ
 `floci storage blob download <container> <blob>`, `floci storage blob delete <container> <blob>`.
 
 ### 7.2 Service Bus
-Queue/topic/subscription messages: `{id, body, enqueuedAt, deliveryCount, lockedBy, lockToken}`.
+Queue/topic/subscription messages: `{id, body, enqueuedAt, deliveryCount, lockedBy, lockToken, lockedUntilUtc}`.
 Send to queue appends; send to topic fans out a copy per subscription. Receive pops the oldest
-unlocked message, sets lockToken, increments deliveryCount. Complete removes by lockToken.
+unlocked message, sets lockToken and lockedUntilUtc (now + 30s, the real peek-lock default),
+increments deliveryCount. Complete removes by lockToken.
 Abandon unlocks; at deliveryCount ≥ 3 the message moves to deadLetters with reason
-`MaxDeliveryCountExceeded`. CLI: `floci sb queue create <name>`, `floci sb topic create <name> [--subscription <s>]`,
+`MaxDeliveryCountExceeded`. Locks also expire lazily: on any SB read path (receive,
+complete/abandon lookup, state DTO, queue triggers) a lock past lockedUntilUtc is released —
+expiry only unlocks (deliveryCount unchanged, no dead-letter; DLQ stays abandon-driven) — and
+settling with an expired token fails with an "expired" explanation. CLI: `floci sb queue create <name>`, `floci sb topic create <name> [--subscription <s>]`,
 `floci sb send <queue|topic> "<body>"`, `floci sb receive <queue|topic/sub>`, `floci sb complete <target> <lockToken>`,
 `floci sb abandon <target> <lockToken>`, `floci sb list`.
 
@@ -503,3 +507,47 @@ registers extra functions; timer functions fire via `floci trigger fire <app> <f
 plus `appExists.plan/identityAssigned`. New setup ops: `setPlan`, `assignIdentity`, `addFunction`,
 `createContainer`, `seedBlob`, `createSbQueue`, `createSbTopic`, `seedSbMessage`, `createEventHub`,
 `seedEvent`, `createKeyVault`, `setVaultSecret`, `grantVaultAccess`.
+
+---
+
+## 8. Simulated Cosmos DB + Table Storage
+
+### 8.1 Cosmos DB (SQL API)
+Account `cosmos-floci-lab`. Db `{name, containers[]}`; container `{name, partitionKeyPath
+(default "/category"), items[]}`; item `{id, partitionKey, body (JSON text, stored verbatim),
+etag, lastModified}`. An item's identity is `(id, partitionKey)` — the same id in two partitions
+coexists. Create conflicts (409) when `(id,pk)` exists; `upsert` overwrites; replace with a stale
+`If-Match` etag fails 412. Query: all items, or `WHERE c.<field> = '<value>'` equality filter on
+the JSON body (single predicate; missing field = no match).
+CLI: `floci cosmos db create <name>`, `floci cosmos container create <db> <name> [--pk /category]`,
+`floci cosmos item create <db> <container> --id <id> --pk <v> --body '<json>'`,
+`floci cosmos item read <db> <container> --id <id> --pk <v>`,
+`floci cosmos item upsert <db> <container> --id <id> --pk <v> --body '<json>' [--if-match <etag>]`,
+`floci cosmos item delete <db> <container> --id <id> --pk <v>`,
+`floci cosmos item query <db> <container> [--where "c.category='books'"]`.
+
+### 8.2 Table Storage
+Table `{name, entities[]}`; entity `{partitionKey, rowKey, properties{}, etag, timestamp}`.
+Upsert by (pk,rk); replace with stale etag → 412. List optionally filtered by partitionKey.
+CLI: `floci table create <name>`,
+`floci table entity upsert <table> --pk <pk> --rk <rk> --props "name=...,city=..."`,
+`floci table entity get <table> --pk <pk> --rk <rk>`,
+`floci table entity delete <table> --pk <pk> --rk <rk>`,
+`floci table entity list <table> [--pk <pk>]`.
+
+### 8.3 Checks + setup ops
+Checks: `cosmosDb{name}`, `cosmosContainer{db,name}`,
+`cosmosItem{db,container,id?,partitionKey?,exists?,minCount?,bodyIncludes?}`,
+`table{name}`, `tableEntity{table,partitionKey?,rowKey?,exists?,minCount?}`.
+Ops: `createCosmosDb`, `createCosmosContainer`, `seedCosmosItem`, `createTable`, `seedTableEntity`
+(seed* auto-creates parents).
+
+### 8.4 Endpoints
+`POST /api/cosmos/dbs {name}`; `POST /api/cosmos/dbs/{db}/containers {name, partitionKeyPath?}`;
+`POST /api/cosmos/dbs/{db}/containers/{c}/items {id, partitionKey, body, upsert?}`;
+`GET …/items/{id}?partitionKey=` → `{item}`; `PUT …/items/{id} {partitionKey, body, ifMatch?}`;
+`DELETE …/items/{id}?partitionKey=`; `POST …/items/query {where?}` → `{items, count}`;
+`POST /api/tables {name}`; `POST /api/tables/{t}/entities {partitionKey,rowKey,properties,upsert?,ifMatch?}`;
+`GET /api/tables/{t}/entities/{rk}?partitionKey=` → `{entity}`; `DELETE …/entities/{rk}?partitionKey=`;
+`GET /api/tables/{t}/entities?partitionKey=` → `{entities}`.
+409 conflict / 412 etag mismatch / 404 missing use the standard `{error}` envelope.

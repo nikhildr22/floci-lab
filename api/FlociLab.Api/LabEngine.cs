@@ -14,6 +14,16 @@ public sealed class ForbiddenException(string message) : LabException(message)
 {
 }
 
+/// <summary>Maps to HTTP 409 at the API boundary (Cosmos/Table duplicate create).</summary>
+public sealed class ConflictException(string message) : LabException(message)
+{
+}
+
+/// <summary>Maps to HTTP 412 at the API boundary (stale If-Match etag).</summary>
+public sealed class PreconditionException(string message) : LabException(message)
+{
+}
+
 /// <summary>
 /// The simulated Floci lab. Single in-memory state, thread-safe via one gate.
 /// All public methods lock internally; the pipeline runner calls them in
@@ -64,6 +74,8 @@ public sealed class LabEngine
             ServiceBus = new ServiceBusInfo { Namespace = "sb-floci-lab", Queues = [], Topics = [] },
             EventHubs = new EventHubsInfo { Namespace = "eh-floci-lab", Hubs = [] },
             KeyVaults = [],
+            Cosmos = new CosmosInfo { Account = "cosmos-floci-lab", Databases = [] },
+            Tables = [],
         };
         state.SecretStore["STORAGE_CONNECTION_STRING"] = StorageConnectionString;
         AddSecretPreview(state, "STORAGE_CONNECTION_STRING", StorageConnectionString);
@@ -520,6 +532,8 @@ public sealed class LabEngine
 
             case "queue":
             {
+                /* A queue trigger must see expired locks as available, not "empty". */
+                DataServices.UnlockExpiredLocks(state);
                 var queue = DataServices.FindQueue(state, function.Name);
                 var next = queue?.Messages.FirstOrDefault(m => m.LockToken is null);
                 if (next is null)
@@ -642,12 +656,42 @@ public sealed class LabEngine
                 case "grantvaultaccess":
                     DataServices.GrantAccess(state, op.Vault, op.Principal, op.Permissions);
                     break;
+                case "createcosmosdb":
+                    CosmosTables.CreateCosmosDb(state, op.Name);
+                    break;
+                case "createcosmoscontainer":
+                    CosmosTables.CreateCosmosContainer(state, op.Db, op.Name, op.PartitionKeyPath);
+                    break;
+                case "seedcosmositem":
+                {
+                    /* seedCosmosItem auto-creates its db + container and upserts. */
+                    var dbName = (op.Db ?? "").Trim();
+                    if (CosmosTables.FindCosmosDb(state, dbName) is null)
+                        CosmosTables.CreateCosmosDb(state, dbName);
+                    var containerName = (op.Container ?? "").Trim();
+                    if (CosmosTables.FindCosmosContainer(state, dbName, containerName) is null)
+                        CosmosTables.CreateCosmosContainer(state, dbName, containerName, op.PartitionKeyPath);
+                    CosmosTables.UpsertCosmosItem(state, dbName, containerName, op.Id ?? op.Name, op.PartitionKey, op.Body);
+                    break;
+                }
+                case "createtable":
+                    CosmosTables.CreateTable(state, op.Name);
+                    break;
+                case "seedtableentity":
+                {
+                    /* seedTableEntity auto-creates its table and upserts. */
+                    var tableName = (op.Table ?? op.Name ?? "").Trim();
+                    if (CosmosTables.FindTable(state, tableName) is null)
+                        CosmosTables.CreateTable(state, tableName);
+                    CosmosTables.UpsertTableEntity(state, tableName, op.PartitionKey, op.RowKey, op.Properties);
+                    break;
+                }
                 case "":
                 case "reset":
                     // setup always starts from a fresh state; a reset op mid-list is a no-op marker.
                     break;
                 default:
-                    throw new LabException($"Unknown setup op '{op.Op}'. Supported: createApp, updateApp, setSetting, removeSetting, setRepo, seedArtifact, seedDeployment, setSecret, setStatus, setPlan, assignIdentity, addFunction, createContainer, seedBlob, createSbQueue, createSbTopic, seedSbMessage, createEventHub, seedEvent, createKeyVault, setVaultSecret, grantVaultAccess.");
+                    throw new LabException($"Unknown setup op '{op.Op}'. Supported: createApp, updateApp, setSetting, removeSetting, setRepo, seedArtifact, seedDeployment, setSecret, setStatus, setPlan, assignIdentity, addFunction, createContainer, seedBlob, createSbQueue, createSbTopic, seedSbMessage, createEventHub, seedEvent, createKeyVault, setVaultSecret, grantVaultAccess, createCosmosDb, createCosmosContainer, seedCosmosItem, createTable, seedTableEntity.");
             }
         }
     }
@@ -675,6 +719,12 @@ public sealed class LabEngine
 
     public static LabState CloneRedacted(LabState state)
     {
+        /* Lazy lock expiry on the state-DTO read path: any peek-lock past its
+           LockedUntilUtc is released before cloning, so DTO consumers never
+           see a dead lock as live. Callers hold the gate (Snapshot) or own the
+           state (tests); expiry never changes counts, only lock fields. */
+        DataServices.UnlockExpiredLocks(state);
+
         var secretValues = state.SecretStore.Values
             .Concat(state.KeyVaults.SelectMany(v => v.Secrets).Select(s => s.Value))
             .Where(v => !string.IsNullOrEmpty(v))
@@ -725,6 +775,7 @@ public sealed class LabEngine
             DeliveryCount = m.DeliveryCount,
             LockedBy = m.LockedBy,
             LockToken = m.LockToken,
+            LockedUntilUtc = m.LockedUntilUtc,
             DeadLetterReason = m.DeadLetterReason,
         };
 
@@ -861,12 +912,46 @@ public sealed class LabEngine
                     UpdatedAt = s.UpdatedAt,
                 }).ToList(),
             }).ToList(),
+            Cosmos = new CosmosInfo
+            {
+                Account = state.Cosmos.Account,
+                Databases = state.Cosmos.Databases.Select(db => new CosmosDb
+                {
+                    Name = db.Name,
+                    Containers = db.Containers.Select(c => new CosmosContainer
+                    {
+                        Name = c.Name,
+                        PartitionKeyPath = c.PartitionKeyPath,
+                        Items = c.Items.Select(i => new CosmosItem
+                        {
+                            Id = i.Id,
+                            PartitionKey = i.PartitionKey,
+                            Body = i.Body,
+                            Etag = i.Etag,
+                            LastModified = i.LastModified,
+                        }).ToList(),
+                    }).ToList(),
+                }).ToList(),
+            },
+            Tables = state.Tables.Select(t => new StorageTable
+            {
+                Name = t.Name,
+                Entities = t.Entities.Select(e => new TableEntity
+                {
+                    PartitionKey = e.PartitionKey,
+                    RowKey = e.RowKey,
+                    Properties = new Dictionary<string, string>(e.Properties, StringComparer.OrdinalIgnoreCase),
+                    Etag = e.Etag,
+                    Timestamp = e.Timestamp,
+                }).ToList(),
+            }).ToList(),
             SecretStore = new Dictionary<string, string>(state.SecretStore, StringComparer.OrdinalIgnoreCase),
             NextDeploymentVersion = state.NextDeploymentVersion,
             NextArtifactId = state.NextArtifactId,
             NextRunId = state.NextRunId,
             NextMessageId = state.NextMessageId,
             NextLockId = state.NextLockId,
+            NextEtag = state.NextEtag,
         };
     }
 }

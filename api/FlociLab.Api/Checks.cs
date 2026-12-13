@@ -456,6 +456,139 @@ public static class CheckEvaluator
                         : string.Join(" ", problems));
             }
 
+            case "cosmosDb":
+            {
+                var label = $"Cosmos database '{check.Name}' exists";
+                var db = CosmosTables.FindCosmosDb(state, check.Name);
+                return db is null
+                    ? Outcome(check, label, false, $"Cosmos database '{check.Name}' not found in account '{state.Cosmos.Account}'. Create it: floci cosmos db create {check.Name}.")
+                    : Outcome(check, label, true, $"Cosmos database '{db.Name}' exists ({db.Containers.Count} container(s)).");
+            }
+
+            case "cosmosContainer":
+            {
+                var label = $"Cosmos container '{check.Name}' exists in database '{check.Db}'";
+                var db = CosmosTables.FindCosmosDb(state, check.Db);
+                if (db is null)
+                    return Outcome(check, label, false, $"Cosmos database '{check.Db}' not found. Create it: floci cosmos db create {check.Db}.");
+                var container = CosmosTables.FindCosmosContainer(state, check.Db, check.Name);
+                return container is null
+                    ? Outcome(check, label, false, $"Cosmos container '{check.Name}' not found in database '{db.Name}'. Create it: floci cosmos container create {db.Name} {check.Name}.")
+                    : Outcome(check, label, true, $"Container '{container.Name}' exists in '{db.Name}' (partitionKeyPath={container.PartitionKeyPath}, {container.Items.Count} item(s)).");
+            }
+
+            case "cosmosItem":
+            {
+                var scope = check.PartitionKey is null ? $"'{check.Container}'" : $"'{check.Container}' partition '{check.PartitionKey}'";
+                var label = check.Id is null
+                    ? $"Cosmos items in {scope} match the expected count/body"
+                    : $"Cosmos item '{check.Id}'{(check.PartitionKey is null ? "" : $" (partition '{check.PartitionKey}')")} in '{check.Container}' is as expected";
+                var db = CosmosTables.FindCosmosDb(state, check.Db);
+                if (db is null)
+                    return Outcome(check, label, false, $"Cosmos database '{check.Db}' not found. Create it: floci cosmos db create {check.Db}.");
+                var container = CosmosTables.FindCosmosContainer(state, check.Db, check.Container);
+                if (container is null)
+                    return Outcome(check, label, false, $"Cosmos container '{check.Container}' not found in database '{db.Name}'. Create it: floci cosmos container create {db.Name} {check.Container}.");
+
+                var problems = new List<string>();
+                var item = check.Id is null
+                    ? null
+                    : container.Items.FirstOrDefault(i => string.Equals(i.Id, check.Id.Trim(), StringComparison.Ordinal) &&
+                        (check.PartitionKey is null || string.Equals(i.PartitionKey, check.PartitionKey.Trim(), StringComparison.Ordinal)));
+
+                if (check.Id is not null)
+                {
+                    var expectedExists = check.Exists ?? true;
+                    Missing(problems, (item is not null) == expectedExists,
+                        expectedExists
+                            ? $"Cosmos item '{check.Id}'{(check.PartitionKey is null ? "" : $" with partitionKey='{check.PartitionKey}'")} not found in container '{container.Name}'. Note: the same id may exist under a different partition key — Cosmos identity is (id, partitionKey), so re-read with the partition key it was created under. Create it: floci cosmos item create {db.Name} {container.Name} --id {check.Id} --pk <partitionKey> --body '{{...}}'."
+                            : $"Cosmos item '{check.Id}' exists in '{container.Name}' but should not.");
+                }
+                else if (check.Exists is bool wantAny)
+                {
+                    var anyMatching = check.PartitionKey is null
+                        ? container.Items.Count > 0
+                        : container.Items.Any(i => string.Equals(i.PartitionKey, check.PartitionKey.Trim(), StringComparison.Ordinal));
+                    Missing(problems, anyMatching == wantAny,
+                        wantAny ? $"No Cosmos items found in {scope}." : $"Cosmos items unexpectedly exist in {scope}.");
+                }
+
+                if (check.MinCount is int min)
+                {
+                    var matching = check.PartitionKey is null
+                        ? container.Items.Count
+                        : container.Items.Count(i => string.Equals(i.PartitionKey, check.PartitionKey.Trim(), StringComparison.Ordinal));
+                    Missing(problems, matching >= min,
+                        $"Container '{container.Name}' has {matching} matching item(s){(check.PartitionKey is null ? "" : $" in partition '{check.PartitionKey}'")}, expected at least {min}.");
+                }
+
+                if (check.BodyIncludes is not null)
+                {
+                    var candidates = item is not null
+                        ? [item]
+                        : container.Items.Where(i =>
+                            (check.Id is null || string.Equals(i.Id, check.Id.Trim(), StringComparison.Ordinal)) &&
+                            (check.PartitionKey is null || string.Equals(i.PartitionKey, check.PartitionKey.Trim(), StringComparison.Ordinal))).ToList();
+                    Missing(problems, candidates.Any(i => i.Body.Contains(check.BodyIncludes, StringComparison.Ordinal)),
+                        $"No Cosmos item body in {scope} includes '{check.BodyIncludes}'.");
+                }
+
+                return Outcome(check, label, problems.Count == 0,
+                    problems.Count == 0
+                        ? $"Cosmos item check passed for '{db.Name}/{container.Name}' ({container.Items.Count} item(s){(item is null ? "" : $", item '{item.Id}' etag={item.Etag}")})."
+                        : string.Join(" ", problems));
+            }
+
+            case "table":
+            {
+                var label = $"Table '{check.Name}' exists";
+                var table = CosmosTables.FindTable(state, check.Name);
+                return table is null
+                    ? Outcome(check, label, false, $"Table '{check.Name}' not found. Create it: floci table create {check.Name}.")
+                    : Outcome(check, label, true, $"Table '{table.Name}' exists ({table.Entities.Count} entit(y/ies)).");
+            }
+
+            case "tableEntity":
+            {
+                var tableName = check.Table ?? check.Name ?? "";
+                var keyLabel = (check.PartitionKey is null && check.RowKey is null)
+                    ? ""
+                    : $" (partitionKey='{(check.PartitionKey ?? "*")}', rowKey='{(check.RowKey ?? "*")}')";
+                var label = $"Table entities in '{tableName}'{keyLabel} are as expected";
+                var table = CosmosTables.FindTable(state, tableName);
+                if (table is null)
+                {
+                    var missingOk = check.Exists == false && check.PartitionKey is null && check.RowKey is null && check.MinCount is null;
+                    return Outcome(check, label, missingOk,
+                        missingOk
+                            ? $"Table '{tableName}' does not exist (as expected)."
+                            : $"Table '{tableName}' not found. Create it: floci table create {tableName}.");
+                }
+
+                var filtered = table.Entities.Where(e =>
+                    (check.PartitionKey is null || string.Equals(e.PartitionKey, check.PartitionKey.Trim(), StringComparison.Ordinal)) &&
+                    (check.RowKey is null || string.Equals(e.RowKey, check.RowKey.Trim(), StringComparison.Ordinal))).ToList();
+                var problems = new List<string>();
+                var hasKeyFilter = check.PartitionKey is not null || check.RowKey is not null;
+                if (hasKeyFilter || check.Exists is not null)
+                {
+                    var expectedExists = check.Exists ?? true;
+                    var entityExists = hasKeyFilter ? filtered.Count > 0 : table.Entities.Count > 0;
+                    Missing(problems, entityExists == expectedExists,
+                        expectedExists
+                            ? $"Table entity{keyLabel} not found in table '{table.Name}'. Note the same rowKey under a different partitionKey is a different entity. Upsert it: floci table entity upsert {table.Name} --pk <pk> --rk <rk> --props \"...\"."
+                            : $"Table entity{keyLabel} exists in '{table.Name}' but should not.");
+                }
+                if (check.MinCount is int min)
+                    Missing(problems, filtered.Count >= min,
+                        $"Table '{table.Name}' has {filtered.Count} matching entit(y/ies){keyLabel}, expected at least {min}.");
+
+                return Outcome(check, label, problems.Count == 0,
+                    problems.Count == 0
+                        ? $"Table '{table.Name}' has {filtered.Count} matching entit(y/ies) ({table.Entities.Count} total)."
+                        : string.Join(" ", problems));
+            }
+
             default:
                 return Outcome(check, $"Check '{check.Type}'", false, $"Unknown check type '{check.Type}'.");
         }

@@ -1412,5 +1412,365 @@ Exact shape matters: vault name in \`VaultName=\`, secret in \`SecretName=\`. Th
         after: 'Reference wired. The secret lives in the vault; the setting holds only a pointer.'
       }
     ]
+  },
+  {
+    id: 'cosmos-db',
+    title: 'Cosmos DB',
+    blurb: 'Create a catalog database, partition products by category, and prove an item id alone is not its identity.',
+    icon: 'cube',
+    level: 'core',
+    setup: [],
+    steps: [
+      {
+        id: 'cosmos-what',
+        title: 'Documents, partitions, RU/s',
+        info: true,
+        text: `Cosmos DB (account \`cosmos-floci-lab\`) is Azure's globally distributed NoSQL database, multi-model: SQL, MongoDB, Cassandra, Gremlin, and Table APIs sit on one account. This lab simulates the **SQL API** — JSON documents in containers.
+
+- Throughput is provisioned in **RU/s** (request units): reads, writes, and queries spend RUs, and you pay for the capacity whether the traffic arrives or not
+- **Global distribution** replicates data across regions with multi-region writes and automatic failover — the sim is one local account, the model is the point
+- A container declares a **partition key path**. Ours will be \`/category\`: the value comes from each item's \`category\` field, and point reads must name the partition value in \`--pk\`
+- Query by the partition key to stay in one partition and cheap in RUs; a query across every partition fans out everywhere
+- Identity is **\`(id, partitionKey)\`**, not \`id\` alone — the same id can exist once in each partition. Creating an existing pair conflicts (409)
+- Every item carries an **etag**. Replace or upsert with \`--if-match <etag>\` and a stale etag fails 412 instead of silently clobbering a newer write`,
+        tip: 'Pick the partition key from your biggest query pattern. A hot partition — one value taking most writes — throttles no matter how much RU/s you provision.'
+      },
+      {
+        id: 'cosmos-db-create',
+        title: 'Create the catalog database',
+        text: `Run:
+
+\`floci cosmos db create catalog\`
+
+An empty database on account \`cosmos-floci-lab\`. Databases hold containers; containers hold the items. Nothing is billable in the sim, but the shape matches real Cosmos: account → database → container → item.`,
+        task: { kind: 'cli', placeholder: 'floci cosmos db create catalog' },
+        check: {
+          type: 'cosmosDb',
+          name: 'catalog',
+          label: 'Database catalog exists'
+        },
+        after: 'Database catalog created. Empty until you add a container.'
+      },
+      {
+        id: 'cosmos-container-create',
+        title: 'Create the products container',
+        text: `Run:
+
+\`floci cosmos container create catalog products --pk /category\`
+
+\`--pk /category\` declares the partition key path: each item's \`category\` field becomes its partition value. Choose it from how you query — here you will look products up by category, so \`/category\` keeps those reads in a single partition. In real Azure this choice is effectively permanent for a container, so it earns a minute of thought before creation.`,
+        hint: 'Database, container name, then the partition path: `--pk /category`.',
+        task: { kind: 'cli', placeholder: 'floci cosmos container create catalog products --pk /category' },
+        check: {
+          type: 'cosmosContainer',
+          db: 'catalog',
+          name: 'products',
+          label: 'Container products exists in catalog'
+        },
+        after: 'Container products created, partitioned by /category.'
+      },
+      {
+        id: 'cosmos-create-book',
+        title: 'Create the books item',
+        text: `Create the first product — \`p1\` in the \`books\` partition:
+
+\`floci cosmos item create catalog products --id p1 --pk books --body '{"id":"p1","category":"books","title":"Dune"}'\`
+
+The body is JSON stored verbatim. Note \`--pk books\` matches the body's \`category\` value — with partition path \`/category\`, those two must agree, or the item lands nowhere sensible.`,
+        hint: 'Order: container, then --id p1, --pk books, then --body with one JSON argument.',
+        task: {
+          kind: 'cli',
+          placeholder: "floci cosmos item create catalog products --id p1 --pk books --body '{\"id\":\"p1\",\"category\":\"books\",\"title\":\"Dune\"}'"
+        },
+        check: {
+          type: 'cosmosItem',
+          db: 'catalog',
+          container: 'products',
+          id: 'p1',
+          partitionKey: 'books',
+          exists: true,
+          bodyIncludes: 'Dune',
+          label: 'p1 exists in the books partition with title Dune'
+        },
+        after: 'p1 created in the books partition.'
+      },
+      {
+        id: 'cosmos-same-id-other-partition',
+        title: 'Same id, different partition',
+        text: `Now the trick that makes Cosmos identity click. Create \`p1\` again — same id, different partition:
+
+\`floci cosmos item create catalog products --id p1 --pk movies --body '{"id":"p1","category":"movies","title":"Dune: Part Two"}'\`
+
+No 409: identity is \`(id, partitionKey)\`, so \`p1\` in \`books\` and \`p1\` in \`movies\` are two different items that happen to share a name. The price of that freedom: **reads must specify the partition**. \`--pk\` on read, upsert, and delete is not decoration — without it, \`id\` alone is ambiguous, and a point read in the wrong partition misses an item that plainly exists.`,
+        hint: 'Same --id p1, new partition: --pk movies. The different title makes the two copies easy to tell apart.',
+        task: {
+          kind: 'cli',
+          placeholder: "floci cosmos item create catalog products --id p1 --pk movies --body '{\"id\":\"p1\",\"category\":\"movies\",\"title\":\"Dune: Part Two\"}'"
+        },
+        check: [
+          {
+            type: 'cosmosItem',
+            db: 'catalog',
+            container: 'products',
+            id: 'p1',
+            partitionKey: 'movies',
+            exists: true,
+            bodyIncludes: 'Dune: Part Two',
+            label: 'p1 also exists in the movies partition (Dune: Part Two)'
+          },
+          {
+            type: 'cosmosItem',
+            db: 'catalog',
+            container: 'products',
+            minCount: 2,
+            label: 'products holds at least 2 items container-wide'
+          }
+        ],
+        after: 'Two items named p1, one per partition. Identity is the pair, not the id.'
+      },
+      {
+        id: 'cosmos-upsert-book',
+        title: 'Upsert the books item',
+        text: `Revise the books copy:
+
+\`floci cosmos item upsert catalog products --id p1 --pk books --body '{"id":"p1","category":"books","title":"Dune (revised)"}'\`
+
+\`create\` on an existing \`(id, partitionKey)\` pair would conflict (409). \`upsert\` overwrites exactly that pair — the \`movies\` copy is untouched because its partition differs, and the count stays at two items.
+
+In real writes you would usually guard the replace with the item etag: \`floci cosmos item upsert ... --if-match <etag>\`. If another writer changed the item first, the stale etag fails 412 and nobody's update is silently lost.`,
+        hint: 'Upsert names the same pair as create: --id p1 --pk books. Only the body title changes.',
+        task: {
+          kind: 'cli',
+          placeholder: "floci cosmos item upsert catalog products --id p1 --pk books --body '{\"id\":\"p1\",\"category\":\"books\",\"title\":\"Dune (revised)\"}'"
+        },
+        check: [
+          {
+            type: 'cosmosItem',
+            db: 'catalog',
+            container: 'products',
+            id: 'p1',
+            partitionKey: 'books',
+            exists: true,
+            bodyIncludes: 'revised',
+            label: 'p1 in the books partition now has the revised title'
+          },
+          {
+            type: 'cosmosItem',
+            db: 'catalog',
+            container: 'products',
+            minCount: 2,
+            label: 'Upsert did not duplicate: products still holds at least 2 items'
+          }
+        ],
+        after: 'Books copy revised in place. Still 2 items — upsert overwrites, never duplicates.'
+      },
+      {
+        id: 'cosmos-query-books',
+        title: 'Query one partition',
+        text: `Query the books partition:
+
+\`floci cosmos item query catalog products --where "c.category='books'"\`
+
+The predicate is one equality filter over the JSON body — \`c.category='books'\` matches the revised books \`p1\` and not the \`movies\` one. In real Cosmos, filtering on the partition key field keeps the query inside a single partition (cheap, predictable RUs); drop it and the query fans out across all partitions.
+
+A query is a read: it returns items and stores nothing. The checks confirm both items are still there, unchanged, after the read.`,
+        hint: 'Double quotes around the whole predicate, single quotes around books inside it.',
+        task: {
+          kind: 'cli',
+          placeholder: "floci cosmos item query catalog products --where \"c.category='books'\""
+        },
+        check: [
+          {
+            type: 'cosmosItem',
+            db: 'catalog',
+            container: 'products',
+            id: 'p1',
+            partitionKey: 'books',
+            exists: true,
+            bodyIncludes: 'revised',
+            label: 'The books p1 still exists with the revised title after the query'
+          },
+          {
+            type: 'cosmosItem',
+            db: 'catalog',
+            container: 'products',
+            minCount: 2,
+            label: 'products still holds at least 2 items after the query'
+          }
+        ],
+        after: 'Query matched the books partition only. Reads change nothing.'
+      }
+    ]
+  },
+  {
+    id: 'table-storage',
+    title: 'Table Storage',
+    blurb: 'Model customers as partition + row keys, upsert three entities across two partitions, then delete one row.',
+    icon: 'list',
+    level: 'intro',
+    setup: [],
+    steps: [
+      {
+        id: 'table-what',
+        title: 'Partition key, row key, no schema',
+        info: true,
+        text: `Table Storage lives on the storage account (\`devstoreaccount1\`) beside Blob and Queue. It stores semi-structured **entities** — no tables-and-joins schema, just properties on each row:
+
+- Every entity is addressed by **\`(PartitionKey, RowKey)\`**. The pair is its identity: upserting the same pair overwrites, a different pair is a different entity
+- **PartitionKey** groups related entities (here: a region). Entities are stored sorted by partition, then row — a scan of one partition is cheap, a scan of everything is not
+- **RowKey** is the unique name within the partition — think customer id inside the region partition
+- Properties are **schemaless-ish**: pass \`--props "name=...,city=..."\` and each entity carries its own set. No indexes, no joins, no SQL — you design keys so the query you need is a partition scan
+- That is the design constraint: pick the partition key from your access pattern, and spread writes across partitions. One giant hot partition throttles, however simple the rows look
+- Real Azure also offers Cosmos DB's **Table API** for Table-shaped data with global distribution. Classic Table Storage trades those features for the lowest cost on a storage account`,
+        tip: 'Design the partition key first. In Table Storage, the key choice is the query plan.'
+      },
+      {
+        id: 'table-create',
+        title: 'Create the customers table',
+        text: `Run:
+
+\`floci table create customers\`
+
+An empty table. Tables hold entities; there is no schema to declare up front, so creation finishes the setup and the first upsert defines the shape.`,
+        task: { kind: 'cli', placeholder: 'floci table create customers' },
+        check: {
+          type: 'table',
+          name: 'customers',
+          label: 'Table customers exists'
+        },
+        after: 'Table customers created, ready for entities.'
+      },
+      {
+        id: 'table-upsert-c100',
+        title: 'Upsert the first EMEA customer',
+        text: `Upsert the first EMEA customer:
+
+\`floci table entity upsert customers --pk customers-emea --rk c100 --props "name=Ada,city=Berlin"\`
+
+\`--pk customers-emea\` chooses the partition, \`--rk c100\` names the entity inside it, and \`--props\` is a comma list of \`key=value\` pairs. Upsert means create-or-overwrite: running the same pair again replaces Ada's properties instead of duplicating her.`,
+        hint: 'Table, then --pk and --rk, then --props with both pairs inside the quotes.',
+        task: {
+          kind: 'cli',
+          placeholder: 'floci table entity upsert customers --pk customers-emea --rk c100 --props "name=Ada,city=Berlin"'
+        },
+        check: {
+          type: 'tableEntity',
+          table: 'customers',
+          partitionKey: 'customers-emea',
+          rowKey: 'c100',
+          exists: true,
+          label: 'c100 exists in the customers-emea partition'
+        },
+        after: 'Ada stored as (customers-emea, c100).'
+      },
+      {
+        id: 'table-upsert-c101',
+        title: 'Add a second entity to the partition',
+        text: `Add a second customer to the same partition:
+
+\`floci table entity upsert customers --pk customers-emea --rk c101 --props "name=Grace,city=Munich"\`
+
+Same partition, new row key. The EMEA partition now holds two entities that one partition scan can list — that scan, not a secondary index, is how Table queries work.`,
+        hint: 'Same --pk customers-emea, new --rk c101.',
+        task: {
+          kind: 'cli',
+          placeholder: 'floci table entity upsert customers --pk customers-emea --rk c101 --props "name=Grace,city=Munich"'
+        },
+        check: [
+          {
+            type: 'tableEntity',
+            table: 'customers',
+            partitionKey: 'customers-emea',
+            rowKey: 'c101',
+            exists: true,
+            label: 'c101 exists in the customers-emea partition'
+          },
+          {
+            type: 'tableEntity',
+            table: 'customers',
+            partitionKey: 'customers-emea',
+            minCount: 2,
+            label: 'customers-emea partition holds at least 2 entities'
+          }
+        ],
+        after: 'Grace joined Ada in customers-emea. One partition, two rows.'
+      },
+      {
+        id: 'table-upsert-c200',
+        title: 'Open a second partition',
+        text: `Now cross the ocean — same table, different partition:
+
+\`floci table entity upsert customers --pk customers-americas --rk c200 --props "name=Lin,city=Sao Paulo"\`
+
+\`c200\` in \`customers-americas\` has nothing to do with the EMEA rows except sharing a table. Identity is still the pair: the same row key could exist in both partitions and be two different customers. Listing \`--pk customers-emea\` would return Ada and Grace only — partitions are the unit of query.`,
+        hint: 'New partition, new row key: --pk customers-americas --rk c200.',
+        task: {
+          kind: 'cli',
+          placeholder: 'floci table entity upsert customers --pk customers-americas --rk c200 --props "name=Lin,city=Sao Paulo"'
+        },
+        check: [
+          {
+            type: 'tableEntity',
+            table: 'customers',
+            partitionKey: 'customers-americas',
+            rowKey: 'c200',
+            exists: true,
+            label: 'c200 exists in the customers-americas partition'
+          },
+          {
+            type: 'tableEntity',
+            table: 'customers',
+            partitionKey: 'customers-emea',
+            minCount: 2,
+            label: 'customers-emea still holds its 2 entities'
+          }
+        ],
+        after: 'Lin stored in customers-americas. EMEA is unchanged at 2.'
+      },
+      {
+        id: 'table-delete-c100',
+        title: 'Delete one entity',
+        text: `Delete Ada's entity:
+
+\`floci table entity delete customers --pk customers-emea --rk c100\`
+
+Delete names the exact pair, so Grace — same partition, different row key — stays, and the Americas partition is untouched. The EMEA partition drops from two entities to one.`,
+        hint: 'Table, then the exact pair: --pk customers-emea --rk c100.',
+        task: {
+          kind: 'cli',
+          placeholder: 'floci table entity delete customers --pk customers-emea --rk c100'
+        },
+        check: [
+          {
+            type: 'tableEntity',
+            table: 'customers',
+            partitionKey: 'customers-emea',
+            rowKey: 'c100',
+            exists: false,
+            label: 'c100 is gone from customers-emea'
+          },
+          {
+            type: 'tableEntity',
+            table: 'customers',
+            partitionKey: 'customers-emea',
+            minCount: 1,
+            label: 'customers-emea still holds at least 1 entity (Grace)'
+          }
+        ],
+        after: 'Ada deleted. Grace remains in EMEA, Lin remains in Americas.'
+      },
+      {
+        id: 'table-vs-cosmos',
+        title: 'Table vs Cosmos: pick the model',
+        info: true,
+        text: `Same key idea, different bill and query model:
+
+- **Table Storage**: \`(PartitionKey, RowKey)\` rows on a storage account. Cheapest option, schemaless-ish properties, and queries are partition scans — perfect when the partition key is the question ("all customers in EMEA"). No global distribution, no SQL
+- **Cosmos DB (SQL API)**: JSON documents behind a partition key path, SQL queries, global distribution, tunable consistency, and throughput provisioned in RU/s. You pay for latency and geo-scale, and you get a real query language for it
+- **Cosmos Table API** sits between them in real Azure: Table-shaped keys with Cosmos global distribution, when geography matters but the data model does not change
+
+Rule of thumb: if \`(pk, rk)\` and simple properties answer the query, Table Storage is the honest, cheap fit. Reach for Cosmos when the query itself — SQL filters, global reads/writes, consistency choices — is the requirement.`
+      }
+    ]
   }
 ];

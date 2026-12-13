@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 
 namespace FlociLab.Api;
@@ -14,6 +15,17 @@ public static class DataServices
 {
     /// <summary>Abandoned messages dead-letter once deliveryCount reaches this.</summary>
     public const int DeadLetterThreshold = 3;
+
+    /// <summary>
+    /// Peek-lock duration (seconds), mirroring the real Service Bus default.
+    /// Expiry is lazy: expired locks are released on the next SB read path
+    /// (receive, complete/abandon lookup, state DTO). Expiry only unlocks —
+    /// it never changes deliveryCount and never dead-letters; dead-lettering
+    /// stays abandon-driven per SPEC §7.2.
+    /// </summary>
+    public const int DefaultLockDurationSeconds = 30;
+
+    private static readonly TimeSpan LockDuration = TimeSpan.FromSeconds(DefaultLockDurationSeconds);
 
     /// <summary>Default Event Hub partition count (teaching default).</summary>
     public const int DefaultEventHubPartitions = 2;
@@ -201,6 +213,7 @@ public static class DataServices
         DeliveryCount = 0,
         LockedBy = null,
         LockToken = null,
+        LockedUntilUtc = null,
     };
 
     public static SbMessage SendToQueue(LabState state, string? queueName, string? body)
@@ -242,11 +255,62 @@ public static class DataServices
     }
 
     /// <summary>
-    /// Locks the oldest unlocked messages (FIFO). Each received message gets a
-    /// fresh lockToken, lockedBy="you", and deliveryCount++.
+    /// Releases every lock whose LockedUntilUtc has passed in one message list.
+    /// Expiry only unlocks (token/lockedBy/lockedUntilUtc cleared): deliveryCount
+    /// is unchanged (it already counted this delivery at receive time) and the
+    /// message is NOT dead-lettered — that remains the abandon rule (SPEC §7.2).
+    /// Returns how many locks expired; expired tokens are collected when asked.
     /// </summary>
-    private static List<SbMessage> ReceiveFrom(LabState state, List<SbMessage> messages, int max)
+    private static int UnlockExpiredInList(
+        LabState state, List<SbMessage> messages, string targetDescription, DateTime nowUtc, List<string>? expiredTokens = null)
     {
+        var unlocked = 0;
+        foreach (var message in messages)
+        {
+            if (message.LockToken is null) continue;
+            if (string.IsNullOrWhiteSpace(message.LockedUntilUtc)) continue;
+            if (!DateTime.TryParse(message.LockedUntilUtc, CultureInfo.InvariantCulture,
+                    DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var until))
+                continue;
+            if (until > nowUtc) continue;
+            expiredTokens?.Add(message.LockToken);
+            message.LockToken = null;
+            message.LockedBy = null;
+            message.LockedUntilUtc = null;
+            unlocked++;
+            LabEngine.Log(state, "info",
+                $"Lock expired on {targetDescription} for {message.Id}; it is available again (deliveryCount={message.DeliveryCount}).");
+        }
+        if (unlocked > 0) state.Version++;
+        return unlocked;
+    }
+
+    /// <summary>
+    /// Unlocks expired locks on every queue and subscription. Called lazily on
+    /// SB read paths (receive, settle lookup, state DTO, queue triggers) rather
+    /// than by a background timer, so the sim needs no clock thread.
+    /// </summary>
+    public static int UnlockExpiredLocks(LabState state, DateTime? nowUtc = null)
+    {
+        var now = nowUtc ?? DateTime.UtcNow;
+        var unlocked = 0;
+        foreach (var queue in state.ServiceBus.Queues)
+            unlocked += UnlockExpiredInList(state, queue.Messages, $"queue '{queue.Name}'", now);
+        foreach (var topic in state.ServiceBus.Topics)
+            foreach (var subscription in topic.Subscriptions)
+                unlocked += UnlockExpiredInList(state, subscription.Messages, $"topic '{topic.Name}' subscription '{subscription.Name}'", now);
+        return unlocked;
+    }
+
+    /// <summary>
+    /// Locks the oldest unlocked messages (FIFO), first releasing any expired
+    /// locks in the list. Each received message gets a fresh lockToken,
+    /// lockedUntilUtc = now + 30s, lockedBy="you", and deliveryCount++.
+    /// </summary>
+    private static List<SbMessage> ReceiveFrom(LabState state, List<SbMessage> messages, int max, string targetDescription, TimeSpan? lockDuration = null)
+    {
+        UnlockExpiredInList(state, messages, targetDescription, DateTime.UtcNow);
+        var duration = lockDuration ?? LockDuration;
         var received = new List<SbMessage>();
         foreach (var message in messages)
         {
@@ -254,6 +318,7 @@ public static class DataServices
             if (message.LockToken is not null) continue;
             message.LockToken = $"lock-{state.NextLockId++}";
             message.LockedBy = "you";
+            message.LockedUntilUtc = DateTime.UtcNow.Add(duration).ToString("o");
             message.DeliveryCount++;
             received.Add(message);
         }
@@ -264,14 +329,14 @@ public static class DataServices
     public static List<SbMessage> ReceiveFromQueue(LabState state, string? queueName, int max = 1)
     {
         var queue = FindQueueOrThrow(state, queueName);
-        return ReceiveFrom(state, queue.Messages, Math.Max(0, max));
+        return ReceiveFrom(state, queue.Messages, Math.Max(0, max), $"queue '{queue.Name}'");
     }
 
     public static List<SbMessage> ReceiveFromSubscription(LabState state, string? topicName, string? subscriptionName, int max = 1)
     {
         var topic = FindTopicOrThrow(state, topicName);
         var subscription = FindSubscriptionOrThrow(topic, subscriptionName);
-        return ReceiveFrom(state, subscription.Messages, Math.Max(0, max));
+        return ReceiveFrom(state, subscription.Messages, Math.Max(0, max), $"topic '{topic.Name}' subscription '{subscription.Name}'");
     }
 
     /// <summary>Resolves a CLI target: a queue name, or "topic/subscription".</summary>
@@ -300,13 +365,20 @@ public static class DataServices
         return (null, null);
     }
 
-    private static SbMessage FindLocked(List<SbMessage> messages, string? lockToken, string targetDescription)
+    private static SbMessage FindLocked(LabState state, List<SbMessage> messages, string? lockToken, string targetDescription)
     {
         var token = (lockToken ?? "").Trim();
         if (string.IsNullOrWhiteSpace(token))
             throw new LabException("lockToken is required. Receive a message first to get its lockToken.");
-        return messages.FirstOrDefault(m => string.Equals(m.LockToken, token, StringComparison.Ordinal))
-            ?? throw new NotFoundException($"No locked message with lockToken '{token}' on {targetDescription}. Receive again to see current lock tokens.");
+        /* Expire first so a timed-out token gets an "expired" explanation instead
+           of a generic not-found, and so settle never acts on a dead lock. */
+        var expiredTokens = new List<string>();
+        UnlockExpiredInList(state, messages, targetDescription, DateTime.UtcNow, expiredTokens);
+        var found = messages.FirstOrDefault(m => string.Equals(m.LockToken, token, StringComparison.Ordinal));
+        if (found is not null) return found;
+        if (expiredTokens.Contains(token, StringComparer.Ordinal))
+            throw new NotFoundException($"Lock token '{token}' on {targetDescription} has expired (locks last {DefaultLockDurationSeconds}s). The message is available again — receive it to get a fresh lock token.");
+        throw new NotFoundException($"No locked message with lockToken '{token}' on {targetDescription}. The token may already have been completed/abandoned/expired, or belongs to another queue, topic or subscription. Receive again to see current lock tokens.");
     }
 
     public static SbMessage CompleteInQueue(LabState state, string? queueName, string? lockToken) =>
@@ -321,7 +393,10 @@ public static class DataServices
 
     private static SbMessage CompleteMessage(LabState state, List<SbMessage> messages, string? lockToken, string targetDescription)
     {
-        var message = FindLocked(messages, lockToken, targetDescription);
+        var message = FindLocked(state, messages, lockToken, targetDescription);
+        message.LockToken = null;
+        message.LockedBy = null;
+        message.LockedUntilUtc = null;
         messages.Remove(message);
         state.Version++;
         LabEngine.Log(state, "success", $"Completed {message.Id} on {targetDescription}.");
@@ -380,6 +455,7 @@ public static class DataServices
         message.DeliveryCount = 0;
         message.LockToken = null;
         message.LockedBy = null;
+        message.LockedUntilUtc = null;
         message.DeadLetterReason = null;
         messages.Add(message);
         state.Version++;
@@ -452,9 +528,10 @@ public static class DataServices
     private static (SbMessage Message, bool DeadLettered) AbandonMessage(
         LabState state, List<SbMessage> messages, List<SbMessage> deadLetters, string? lockToken, string targetDescription)
     {
-        var message = FindLocked(messages, lockToken, targetDescription);
+        var message = FindLocked(state, messages, lockToken, targetDescription);
         message.LockToken = null;
         message.LockedBy = null;
+        message.LockedUntilUtc = null;
         state.Version++;
         if (message.DeliveryCount >= DeadLetterThreshold)
         {

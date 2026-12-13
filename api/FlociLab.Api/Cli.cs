@@ -61,6 +61,22 @@ public static class CliRunner
                     "  floci kv secret show <vault> <name> [--principal <p>]   (needs 'get')",
                     "  floci kv secret list <vault> [--principal <p>]          (needs 'list')",
                     "  floci kv grant <vault> <principal> <get,list,...>",
+                    "",
+                    "Cosmos DB:",
+                    "  floci cosmos db create <name>",
+                    "  floci cosmos container create <db> <name> [--pk /category]",
+                    "  floci cosmos item create <db> <container> --id <id> --pk <v> --body '<json>'",
+                    "  floci cosmos item read <db> <container> --id <id> --pk <v>",
+                    "  floci cosmos item upsert <db> <container> --id <id> --pk <v> --body '<json>' [--if-match <etag>]",
+                    "  floci cosmos item delete <db> <container> --id <id> --pk <v>",
+                    "  floci cosmos item query <db> <container> [--where \"c.category='books'\"]",
+                    "",
+                    "Table storage:",
+                    "  floci table create <name>",
+                    "  floci table entity upsert <table> --pk <pk> --rk <rk> --props \"name=...,city=...\" [--if-match <etag>]",
+                    "  floci table entity get <table> --pk <pk> --rk <rk>",
+                    "  floci table entity delete <table> --pk <pk> --rk <rk>",
+                    "  floci table entity list <table> [--pk <pk>]",
                 ]);
                 return (lines, 0);
             }
@@ -80,6 +96,8 @@ public static class CliRunner
                         lines.Add($"Service Bus  {state.ServiceBus.Queues.Count} queue(s), {state.ServiceBus.Topics.Count} topic(s) in {state.ServiceBus.Namespace}");
                         lines.Add($"Event Hubs   {state.EventHubs.Hubs.Count} hub(s) in {state.EventHubs.Namespace}");
                         lines.Add($"Key Vault    {state.KeyVaults.Count} vault(s)");
+                        lines.Add($"Cosmos       {state.Cosmos.Databases.Count} database(s) in {state.Cosmos.Account}");
+                        lines.Add($"Tables       {state.Tables.Count} table(s)");
                         lines.Add($"Repo         {state.Repo.ProjectDir} ({state.Repo.Framework}, {state.Repo.FunctionName})");
                         if (state.Artifact is { } artifact)
                             lines.Add($"Artifact     {artifact.Id} published={artifact.Published} packaged={artifact.Packaged} rootValid={artifact.RootValid}");
@@ -230,7 +248,7 @@ public static class CliRunner
                             if (received.Count == 0)
                                 lines.Add($"No messages available on '{tokens[3]}'.");
                             foreach (var m in received)
-                                lines.Add($"Received {m.Id}: {Mask(m.Body)} (lockToken={m.LockToken}, deliveryCount={m.DeliveryCount}, lockedBy={m.LockedBy})");
+                                lines.Add($"Received {m.Id}: {Mask(m.Body)} (lockToken={m.LockToken}, deliveryCount={m.DeliveryCount}, lockedBy={m.LockedBy}, lockedUntilUtc={m.LockedUntilUtc})");
                             return (lines, 0);
                         }
                         if (verb is "complete" or "abandon")
@@ -371,6 +389,129 @@ public static class CliRunner
                         throw new LabException("Usage: floci kv create <name> | floci kv secret set|show|list … | floci kv grant <vault> <principal> <perms>");
                     }
 
+                    case "cosmos":
+                    {
+                        var verb = tokens.Count >= 3 ? tokens[2].ToLowerInvariant() : "";
+                        if (verb == "db" && tokens.Count >= 4 && tokens[3].Equals("create", StringComparison.OrdinalIgnoreCase))
+                        {
+                            if (tokens.Count < 5) throw new LabException("Usage: floci cosmos db create <name>");
+                            var db = CosmosTables.CreateCosmosDb(state, tokens[4]);
+                            lines.Add($"Created Cosmos database '{db.Name}' in account '{state.Cosmos.Account}'.");
+                            return (lines, 0);
+                        }
+                        if (verb == "container" && tokens.Count >= 4 && tokens[3].Equals("create", StringComparison.OrdinalIgnoreCase))
+                        {
+                            if (tokens.Count < 6) throw new LabException("Usage: floci cosmos container create <db> <name> [--pk /category]");
+                            var pkPath = ShellUtil.Flag(tokens, "--pk") ?? ShellUtil.Flag(tokens, "--partition-key-path") ?? ShellUtil.Flag(tokens, "--partitionKeyPath");
+                            var container = CosmosTables.CreateCosmosContainer(state, tokens[4], tokens[5], pkPath);
+                            lines.Add($"Created Cosmos container '{container.Name}' in database '{tokens[4]}' (partitionKeyPath={container.PartitionKeyPath}).");
+                            return (lines, 0);
+                        }
+                        if (verb == "item" && tokens.Count >= 4)
+                        {
+                            var action = tokens[3].ToLowerInvariant();
+                            if (action is "create" or "upsert" or "replace" or "read" or "delete" or "query")
+                            {
+                                if (tokens.Count < 6) throw new LabException($"Usage: floci cosmos item {action} <db> <container> --id <id> --pk <v> [--body '<json>'] [--where \"c.field='value'\"]");
+                                var dbName = tokens[4];
+                                var containerName = tokens[5];
+                                var id = ShellUtil.Flag(tokens, "--id");
+                                var pk = ShellUtil.Flag(tokens, "--pk") ?? ShellUtil.Flag(tokens, "--partition-key") ?? ShellUtil.Flag(tokens, "--partitionKey");
+                                if (action == "query")
+                                {
+                                    var found = CosmosTables.QueryCosmosItems(state, dbName, containerName, ShellUtil.Flag(tokens, "--where"));
+                                    lines.Add($"Container '{containerName}' in database '{dbName}': {found.Count} item(s).");
+                                    foreach (var foundItem in found)
+                                        lines.Add($"  {foundItem.Id}  partitionKey={foundItem.PartitionKey}  etag={foundItem.Etag}  {Mask(foundItem.Body)}");
+                                    return (lines, 0);
+                                }
+                                if (id is null) throw new LabException($"--id is required. Usage: floci cosmos item {action} {dbName} {containerName} --id <id> --pk <v> --body '<json>'");
+                                if (pk is null) throw new LabException("--pk is required. Cosmos identity is (id, partitionKey) — the same id may exist under a different partition key.");
+                                if (action == "read")
+                                {
+                                    var readItem = CosmosTables.GetCosmosItem(state, dbName, containerName, id, pk);
+                                    lines.Add($"Item '{readItem.Id}' (partitionKey={readItem.PartitionKey}, etag={readItem.Etag}, lastModified={readItem.LastModified}):");
+                                    lines.Add(Mask(readItem.Body));
+                                    return (lines, 0);
+                                }
+                                if (action == "delete")
+                                {
+                                    CosmosTables.DeleteCosmosItem(state, dbName, containerName, id, pk);
+                                    lines.Add($"Deleted Cosmos item '{id}' (partitionKey={pk}) from container '{containerName}'.");
+                                    return (lines, 0);
+                                }
+                                var body = ShellUtil.Flag(tokens, "--body")
+                                    ?? throw new LabException($"--body '<json>' is required. Usage: floci cosmos item {action} {dbName} {containerName} --id <id> --pk <v> --body '<json>'");
+                                var ifMatch = ShellUtil.Flag(tokens, "--if-match") ?? ShellUtil.Flag(tokens, "--ifMatch");
+                                CosmosItem writtenItem;
+                                if (action == "create") writtenItem = CosmosTables.CreateCosmosItem(state, dbName, containerName, id, pk, body);
+                                else if (action == "replace") writtenItem = CosmosTables.ReplaceCosmosItem(state, dbName, containerName, id, pk, body, ifMatch);
+                                else writtenItem = CosmosTables.UpsertCosmosItem(state, dbName, containerName, id, pk, body, ifMatch);
+                                var verbPast = action == "create" ? "Created" : action == "replace" ? "Replaced" : "Upserted";
+                                lines.Add($"{verbPast} Cosmos item '{writtenItem.Id}' in '{dbName}/{containerName}' (partitionKey={writtenItem.PartitionKey}, etag={writtenItem.Etag}).");
+                                lines.Add(Mask(writtenItem.Body));
+                                return (lines, 0);
+                            }
+                        }
+                        throw new LabException("Usage: floci cosmos db create <name> | floci cosmos container create <db> <name> [--pk /category] | floci cosmos item create|read|upsert|delete|query …");
+                    }
+
+                    case "table":
+                    {
+                        var verb = tokens.Count >= 3 ? tokens[2].ToLowerInvariant() : "";
+                        if (verb == "create")
+                        {
+                            if (tokens.Count < 4) throw new LabException("Usage: floci table create <name>");
+                            var table = CosmosTables.CreateTable(state, tokens[3]);
+                            lines.Add($"Created table '{table.Name}'.");
+                            return (lines, 0);
+                        }
+                        if (verb == "entity" && tokens.Count >= 4)
+                        {
+                            var action = tokens[3].ToLowerInvariant();
+                            if (action == "list")
+                            {
+                                if (tokens.Count < 5) throw new LabException("Usage: floci table entity list <table> [--pk <pk>]");
+                                var pkFilter = ShellUtil.Flag(tokens, "--pk") ?? ShellUtil.Flag(tokens, "--partition-key");
+                                var entities = CosmosTables.ListTableEntities(state, tokens[4], pkFilter);
+                                lines.Add($"Table '{tokens[4]}': {entities.Count} entit(y/ies){(pkFilter is null ? "" : $" in partition '{pkFilter}'")}.");
+                                foreach (var e in entities)
+                                    lines.Add($"  partitionKey={e.PartitionKey} rowKey={e.RowKey} etag={e.Etag} props={string.Join(",", e.Properties.Select(kv => $"{kv.Key}={kv.Value}"))}");
+                                return (lines, 0);
+                            }
+                            if (action is "upsert" or "get" or "delete")
+                            {
+                                if (tokens.Count < 5) throw new LabException($"Usage: floci table entity {action} <table> --pk <pk> --rk <rk> [--props \"k=v,...\"]");
+                                var tableName = tokens[4];
+                                var pk = ShellUtil.Flag(tokens, "--pk") ?? ShellUtil.Flag(tokens, "--partition-key") ?? ShellUtil.Flag(tokens, "--partitionKey")
+                                    ?? throw new LabException($"--pk is required. Usage: floci table entity {action} {tableName} --pk <pk> --rk <rk> --props \"...\"");
+                                var rk = ShellUtil.Flag(tokens, "--rk") ?? ShellUtil.Flag(tokens, "--row-key") ?? ShellUtil.Flag(tokens, "--rowKey")
+                                    ?? throw new LabException($"--rk is required. Usage: floci table entity {action} {tableName} --pk <pk> --rk <rk> --props \"...\"");
+                                if (action == "get")
+                                {
+                                    var readEntity = CosmosTables.GetTableEntity(state, tableName, pk, rk);
+                                    lines.Add($"Entity (partitionKey={readEntity.PartitionKey}, rowKey={readEntity.RowKey}, etag={readEntity.Etag}, timestamp={readEntity.Timestamp}):");
+                                    lines.Add(string.Join(", ", readEntity.Properties.Select(kv => $"{kv.Key}={Mask(kv.Value)}")));
+                                    return (lines, 0);
+                                }
+                                if (action == "delete")
+                                {
+                                    CosmosTables.DeleteTableEntity(state, tableName, pk, rk);
+                                    lines.Add($"Deleted table entity (partitionKey={pk}, rowKey={rk}) from '{tableName}'.");
+                                    return (lines, 0);
+                                }
+                                var propsText = ShellUtil.Flag(tokens, "--props") ?? ShellUtil.Flag(tokens, "--properties");
+                                if (propsText is null) throw new LabException($"--props \"k=v,k2=v2\" is required. Usage: floci table entity upsert {tableName} --pk {pk} --rk {rk} --props \"name=...,city=...\"");
+                                var ifMatch = ShellUtil.Flag(tokens, "--if-match") ?? ShellUtil.Flag(tokens, "--ifMatch");
+                                var writtenEntity = CosmosTables.UpsertTableEntity(state, tableName, pk, rk, ParseProps(propsText), ifMatch);
+                                lines.Add($"Upserted table entity (partitionKey={writtenEntity.PartitionKey}, rowKey={writtenEntity.RowKey}) in '{tableName}' (etag={writtenEntity.Etag}).");
+                                lines.Add(string.Join(", ", writtenEntity.Properties.Select(kv => $"{kv.Key}={Mask(kv.Value)}")));
+                                return (lines, 0);
+                            }
+                        }
+                        throw new LabException("Usage: floci table create <name> | floci table entity upsert|get|delete|list …");
+                    }
+
                     case "function":
                     {
                         if (tokens.Count >= 5 && tokens[2].Equals("add", StringComparison.OrdinalIgnoreCase))
@@ -483,6 +624,19 @@ public static class CliRunner
             lines.Add(Mask(ex.Message));
             return (lines, 1);
         }
+    }
+
+    /// <summary>Parses --props "k=v,k2=v2" (comma pairs; each pair splits on its first '=').</summary>
+    private static Dictionary<string, string> ParseProps(string propsText)
+    {
+        var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var pair in propsText.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+        {
+            var idx = pair.IndexOf('=');
+            if (idx <= 0) throw new LabException($"Invalid --props entry '{pair}'. Use comma-separated k=v pairs, e.g. --props \"name=Ada,city=London\".");
+            result[pair[..idx].Trim()] = pair[(idx + 1)..].Trim();
+        }
+        return result;
     }
 
     /// <summary>Collects every occurrence of a repeatable flag, e.g. --subscription a --subscription b.</summary>

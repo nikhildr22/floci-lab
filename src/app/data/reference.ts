@@ -283,7 +283,17 @@ Same contract as the simulator, against the real emulator on \`http://localhost:
 - Consistency from strong down to eventual — stronger costs latency
 - Item = one JSON document; query by partition key to stay cheap
 
-Choose Cosmos when data is document-shaped, globally read/written, and latency-critical. Choose relational (Azure SQL) when it is normalized tables with joins and cross-table transactions — integrity rules matter more than geo-scale.`
+Choose Cosmos when data is document-shaped, globally read/written, and latency-critical. Choose relational (Azure SQL) when it is normalized tables with joins and cross-table transactions — integrity rules matter more than geo-scale.
+
+In this lab (account \`cosmos-floci-lab\`), try the SQL API subset:
+
+floci cosmos db create catalog
+floci cosmos container create catalog products --pk /category
+floci cosmos item create catalog products --id p1 --pk books --body '{"id":"p1","category":"books","title":"Dune"}'
+
+- Identity is \`(id, partitionKey)\`: \`p1\` can live in \`books\` and \`movies\` as different items, and reads must name \`--pk\`
+- \`upsert\` overwrites that pair; \`--if-match <etag>\` makes a stale replace fail 412 (creating an existing pair fails 409)
+- Query one partition: \`floci cosmos item query catalog products --where "c.category='books'"\``
       },
       {
         id: 'table-queue-storage',
@@ -296,7 +306,15 @@ Choose Cosmos when data is document-shaped, globally read/written, and latency-c
 - **Queue Storage**: simple messages, at-least-once delivery, retained 7 days — the lightweight background-work queue
 - **Blob Storage**: unstructured objects (files, images) — large payloads, not queryable rows
 
-Table vs Blob: query and update fields in place → Table; store the file itself → Blob. Need rich transactions, ordering, or dead-lettering → graduate to Service Bus queues.`
+Table vs Blob: query and update fields in place → Table; store the file itself → Blob. Need rich transactions, ordering, or dead-lettering → graduate to Service Bus queues.
+
+In this lab, model rows directly:
+
+floci table create customers
+floci table entity upsert customers --pk customers-emea --rk c100 --props "name=Ada,city=Berlin"
+floci table entity delete customers --pk customers-emea --rk c100
+
+Identity is \`(partitionKey, rowKey)\`: upsert overwrites the same pair, different pairs coexist, and listing by \`--pk\` scans just that partition.`
       },
       {
         id: 'app-service',

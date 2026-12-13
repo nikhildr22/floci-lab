@@ -36,12 +36,15 @@ IResult Error(int status, string message) => Results.Json(new { error = message 
 
 LabState Dto() => engine.Snapshot();
 
-/* Uniform error mapping: Key Vault denied → 403, missing resource → 404, other lab errors → 400. */
+/* Uniform error mapping: Key Vault denied → 403, missing resource → 404,
+   Cosmos/Table conflicts → 409, stale etag → 412, other lab errors → 400. */
 IResult Run(Func<IResult> body)
 {
     try { return body(); }
     catch (ForbiddenException ex) { return Error(403, ex.Message); }
     catch (NotFoundException ex) { return Error(404, ex.Message); }
+    catch (ConflictException ex) { return Error(409, ex.Message); }
+    catch (PreconditionException ex) { return Error(412, ex.Message); }
     catch (LabException ex) { return Error(400, ex.Message); }
 }
 
@@ -49,7 +52,7 @@ IResult Run(Func<IResult> body)
 SbMessage CloneMsg(SbMessage m) => new()
 {
     Id = m.Id, Body = m.Body, EnqueuedAt = m.EnqueuedAt,
-    DeliveryCount = m.DeliveryCount, LockedBy = m.LockedBy, LockToken = m.LockToken, DeadLetterReason = m.DeadLetterReason,
+    DeliveryCount = m.DeliveryCount, LockedBy = m.LockedBy, LockToken = m.LockToken, LockedUntilUtc = m.LockedUntilUtc, DeadLetterReason = m.DeadLetterReason,
 };
 
 EhEvent CloneEvt(EhEvent e) => new()
@@ -556,6 +559,144 @@ app.MapPost("/api/keyvaults/{vault}/policies", (string vault, GrantVaultRequest?
             return true;
         });
         return Results.Json(Dto());
+    }));
+
+/* ------------------------------------------------------- data-plane: cosmos (§8) */
+app.MapPost("/api/cosmos/dbs", (CreateCosmosDbRequest? request) =>
+    Run(() =>
+    {
+        engine.Locked(s =>
+        {
+            CosmosTables.CreateCosmosDb(s, request?.Name ?? "");
+            return true;
+        });
+        return Results.Json(Dto());
+    }));
+
+app.MapPost("/api/cosmos/dbs/{db}/containers", (string db, CreateCosmosContainerRequest? request) =>
+    Run(() =>
+    {
+        engine.Locked(s =>
+        {
+            CosmosTables.CreateCosmosContainer(s, db, request?.Name ?? "", request?.PartitionKeyPath);
+            return true;
+        });
+        return Results.Json(Dto());
+    }));
+
+app.MapPost("/api/cosmos/dbs/{db}/containers/{c}/items", (string db, string c, CosmosItemRequest? request) =>
+    Run(() =>
+    {
+        engine.Locked(s =>
+        {
+            var useUpsert = request?.Upsert == true || !string.IsNullOrWhiteSpace(request?.IfMatch);
+            if (useUpsert)
+                CosmosTables.UpsertCosmosItem(s, db, c, request?.Id ?? "", request?.PartitionKey, request?.Body, request?.IfMatch);
+            else
+                CosmosTables.CreateCosmosItem(s, db, c, request?.Id ?? "", request?.PartitionKey, request?.Body);
+            return true;
+        });
+        return Results.Json(Dto());
+    }));
+
+app.MapGet("/api/cosmos/dbs/{db}/containers/{c}/items/{id}", (string db, string c, string id, HttpRequest request) =>
+    Run(() =>
+    {
+        var partitionKey = request.Query.TryGetValue("partitionKey", out var pk) ? pk.ToString() : null;
+        var item = engine.Locked(s => CosmosTables.CloneCosmosItem(CosmosTables.GetCosmosItem(s, db, c, id, partitionKey)));
+        return Results.Json(new { item });
+    }));
+
+app.MapPut("/api/cosmos/dbs/{db}/containers/{c}/items/{id}", (string db, string c, string id, CosmosReplaceRequest? request) =>
+    Run(() =>
+    {
+        engine.Locked(s =>
+        {
+            /* PUT is replace/upsert at the HTTP layer (frontend contract):
+               creates when absent, 412 only when a supplied If-Match is stale. */
+            CosmosTables.UpsertCosmosItem(s, db, c, id, request?.PartitionKey, request?.Body, request?.IfMatch);
+            return true;
+        });
+        return Results.Json(Dto());
+    }));
+
+app.MapDelete("/api/cosmos/dbs/{db}/containers/{c}/items/{id}", (string db, string c, string id, HttpRequest request) =>
+    Run(() =>
+    {
+        var partitionKey = request.Query.TryGetValue("partitionKey", out var pk) ? pk.ToString() : null;
+        engine.Locked(s =>
+        {
+            CosmosTables.DeleteCosmosItem(s, db, c, id, partitionKey);
+            return true;
+        });
+        return Results.Json(Dto());
+    }));
+
+app.MapPost("/api/cosmos/dbs/{db}/containers/{c}/items/query", (string db, string c, CosmosQueryRequest? request) =>
+    Run(() =>
+    {
+        var items = engine.Locked(s =>
+            CosmosTables.QueryCosmosItems(s, db, c, request?.Where).Select(CosmosTables.CloneCosmosItem).ToList());
+        return Results.Json(new { items, count = items.Count });
+    }));
+
+/* -------------------------------------------------------- data-plane: tables (§8) */
+app.MapPost("/api/tables", (CreateTableRequest? request) =>
+    Run(() =>
+    {
+        engine.Locked(s =>
+        {
+            CosmosTables.CreateTable(s, request?.Name ?? "");
+            return true;
+        });
+        return Results.Json(Dto());
+    }));
+
+app.MapPost("/api/tables/{t}/entities", (string t, TableEntityRequest? request) =>
+    Run(() =>
+    {
+        engine.Locked(s =>
+        {
+            if (!string.IsNullOrWhiteSpace(request?.IfMatch))
+                /* Upsert with an etag guard: creates when absent (no etag to
+                   match), 412 when a supplied If-Match is stale. */
+                CosmosTables.UpsertTableEntity(s, t, request?.PartitionKey, request?.RowKey, request?.Properties, request?.IfMatch);
+            else if (request?.Upsert == true)
+                CosmosTables.UpsertTableEntity(s, t, request?.PartitionKey, request?.RowKey, request?.Properties);
+            else
+                CosmosTables.CreateTableEntity(s, t, request?.PartitionKey, request?.RowKey, request?.Properties);
+            return true;
+        });
+        return Results.Json(Dto());
+    }));
+
+app.MapGet("/api/tables/{t}/entities/{rk}", (string t, string rk, HttpRequest request) =>
+    Run(() =>
+    {
+        var partitionKey = request.Query.TryGetValue("partitionKey", out var pk) ? pk.ToString() : null;
+        var entity = engine.Locked(s => CosmosTables.CloneTableEntity(CosmosTables.GetTableEntity(s, t, partitionKey, rk)));
+        return Results.Json(new { entity });
+    }));
+
+app.MapDelete("/api/tables/{t}/entities/{rk}", (string t, string rk, HttpRequest request) =>
+    Run(() =>
+    {
+        var partitionKey = request.Query.TryGetValue("partitionKey", out var pk) ? pk.ToString() : null;
+        engine.Locked(s =>
+        {
+            CosmosTables.DeleteTableEntity(s, t, partitionKey, rk);
+            return true;
+        });
+        return Results.Json(Dto());
+    }));
+
+app.MapGet("/api/tables/{t}/entities", (string t, HttpRequest request) =>
+    Run(() =>
+    {
+        var partitionKey = request.Query.TryGetValue("partitionKey", out var pk) ? pk.ToString() : null;
+        var entities = engine.Locked(s =>
+            CosmosTables.ListTableEntities(s, t, partitionKey).Select(CosmosTables.CloneTableEntity).ToList());
+        return Results.Json(new { entities });
     }));
 
 /* ---------------------------------------------------------------- pipeline */

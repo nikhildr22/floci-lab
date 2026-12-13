@@ -22,6 +22,11 @@ Legend: `TODO` · `WIP` · `REVIEW` · `DONE`
 | 12 | Re-validation: dotnet test, validator, build, browser smoke | lead | **DONE** | validator PASS 53/53; build clean; services browser check pass |
 | 13 | Service Bus Explorer UI (namespace tree, message browser, properties, DLQ tab, purge/resend/delete) | lead | **DONE** | `src/app/shared/sb-explorer/**` · browser check pass |
 | 14 | GitHub initial public release + secret scrub | lead | **DONE** | https://github.com/nikhildr22/floci-lab · dev-key placeholder scrubbed, re-validated green |
+| 15 | SB peek-lock audit: receive/complete/abandon/DLQ + lock expiry | subagent (audit) | **DONE** | stale-token bug in Resources card fixed; 30s lazy lock expiry implemented; +8 tests |
+| 16 | Cosmos DB + Table Storage simulation (API + checks + CLI + tests) | subagent: api3 | **DONE** | `api/**` per SPEC §8 · 72 xUnit tests total |
+| 17 | Cosmos/Table Resources UI sections | subagent: ui3 | **DONE** | `resource-explorer`, `api.service.ts`, `lab-store.service.ts` |
+| 18 | Cosmos + Table lessons (2) + reference cards update | subagent: content3 | **DONE** | `src/app/data/lessons.ts` (13 lessons, 67 steps), `reference.ts` |
+| 19 | Integrate round 3: tests, validator, build, browser check, push | lead | **DONE** | validator PASS 67/67; SB + Cosmos browser checks pass |
 
 ## Definition of done
 
@@ -51,6 +56,10 @@ Legend: `TODO` · `WIP` · `REVIEW` · `DONE`
 | Design pass (Claude frontend-skills article) | blueprint-grid background, Avenir/serif/mono pairing, staggered rises; build clean, smoke 17/17 |
 | SB Explorer browser check (CDP) | dialog opens from Resources; tree/messages/properties (lock-1) render; build clean |
 | `dotnet test` (explorer backend) | **50 passed, 0 failed** (purge, DLQ resend+reason, delete entity) |
+| SB lock audit (subagent) | Resources-card stale-token abandon bug **confirmed + fixed** (tokens now read from live state); 30s lazy lock expiry; +8 tests |
+| `dotnet test` (round 3 final) | **72 passed, 0 failed** |
+| `npm run validate:content` (round 3) | **PASS** — 13 lessons, 67/67 steps |
+| Browser checks (CDP, round 3) | SB Explorer 10/10 (incl. post-fix locked rendering); Cosmos/Table cards 8/8; no console errors |
 
 ## Subagent ledger
 

@@ -145,6 +145,8 @@ export interface SbMessage {
   deliveryCount: number;
   lockedBy: string | null;
   lockToken: string | null;
+  /** ISO-8601 UTC when the peek-lock expires (receive + 30s); null when unlocked. */
+  lockedUntilUtc: string | null;
   /** Set when the message sits in a dead-letter sub-queue, e.g. 'MaxDeliveryCountExceeded'. */
   deadLetterReason?: string | null;
 }
@@ -216,6 +218,44 @@ export interface KeyVault {
   secrets: VaultSecret[];
 }
 
+export interface CosmosItem {
+  id: string;
+  partitionKey: string;
+  /** JSON document as raw text (the sim stores it verbatim). */
+  body: string;
+  etag: string;
+  lastModified: string;
+}
+
+export interface CosmosContainer {
+  name: string;
+  partitionKeyPath: string;
+  items: CosmosItem[];
+}
+
+export interface CosmosDb {
+  name: string;
+  containers: CosmosContainer[];
+}
+
+export interface CosmosInfo {
+  account: string;
+  databases: CosmosDb[];
+}
+
+export interface TableEntity {
+  partitionKey: string;
+  rowKey: string;
+  properties: Record<string, string>;
+  etag: string;
+  timestamp: string;
+}
+
+export interface StorageTable {
+  name: string;
+  entities: TableEntity[];
+}
+
 export interface LabState {
   account: string;
   endpoint: string;
@@ -235,6 +275,9 @@ export interface LabState {
   serviceBus: ServiceBusInfo;
   eventHubs: EventHubsInfo;
   keyVaults: KeyVault[];
+  /** Simulated Cosmos DB (SQL API) + Table Storage (SPEC §8). */
+  cosmos: CosmosInfo;
+  tables: StorageTable[];
 }
 
 export interface InvokeResult {
@@ -402,6 +445,42 @@ export interface VaultReferenceCheck extends BaseCheck {
   secret: string;
 }
 
+export interface CosmosDbCheck extends BaseCheck {
+  type: 'cosmosDb';
+  name: string;
+}
+
+export interface CosmosContainerCheck extends BaseCheck {
+  type: 'cosmosContainer';
+  db: string;
+  name: string;
+}
+
+export interface CosmosItemCheck extends BaseCheck {
+  type: 'cosmosItem';
+  db: string;
+  container: string;
+  id?: string;
+  partitionKey?: string;
+  exists?: boolean;
+  minCount?: number;
+  bodyIncludes?: string;
+}
+
+export interface TableCheck extends BaseCheck {
+  type: 'table';
+  name: string;
+}
+
+export interface TableEntityCheck extends BaseCheck {
+  type: 'tableEntity';
+  table: string;
+  partitionKey?: string;
+  rowKey?: string;
+  exists?: boolean;
+  minCount?: number;
+}
+
 export type Check =
   | AppExistsCheck
   | SettingCheck
@@ -420,7 +499,12 @@ export type Check =
   | EventHubCheck
   | KeyVaultCheck
   | FunctionInvokedCheck
-  | VaultReferenceCheck;
+  | VaultReferenceCheck
+  | CosmosDbCheck
+  | CosmosContainerCheck
+  | CosmosItemCheck
+  | TableCheck
+  | TableEntityCheck;
 
 /* ------------------------------------------------------------------ setup */
 
@@ -583,6 +667,40 @@ export interface GrantVaultAccessOp {
   permissions: string[];
 }
 
+export interface CreateCosmosDbOp {
+  op: 'createCosmosDb';
+  name: string;
+}
+
+export interface CreateCosmosContainerOp {
+  op: 'createCosmosContainer';
+  db: string;
+  name: string;
+  partitionKeyPath?: string;
+}
+
+export interface SeedCosmosItemOp {
+  op: 'seedCosmosItem';
+  db: string;
+  container: string;
+  id: string;
+  partitionKey: string;
+  body: string;
+}
+
+export interface CreateTableOp {
+  op: 'createTable';
+  name: string;
+}
+
+export interface SeedTableEntityOp {
+  op: 'seedTableEntity';
+  table: string;
+  partitionKey: string;
+  rowKey: string;
+  properties?: Record<string, string>;
+}
+
 export type SetupOp =
   | ResetOp
   | CreateAppOp
@@ -606,7 +724,12 @@ export type SetupOp =
   | SeedEventOp
   | CreateKeyVaultOp
   | SetVaultSecretOp
-  | GrantVaultAccessOp;
+  | GrantVaultAccessOp
+  | CreateCosmosDbOp
+  | CreateCosmosContainerOp
+  | SeedCosmosItemOp
+  | CreateTableOp
+  | SeedTableEntityOp;
 
 export interface AppDraft {
   name: string;

@@ -23,6 +23,8 @@ const MIN_STATE: LabState = {
   serviceBus: { namespace: 'sb-floci-lab', queues: [], topics: [] },
   eventHubs: { namespace: 'eh-floci-lab', hubs: [] },
   keyVaults: [],
+  cosmos: { account: 'cosmos-floci-lab', databases: [] },
+  tables: [],
 };
 
 describe('App shell', () => {

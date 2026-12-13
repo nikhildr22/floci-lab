@@ -9,7 +9,16 @@ import {
   WritableSignal,
 } from '@angular/core';
 import { LabStore } from '../../core/lab-store.service';
-import { AppResource, BlobContainer, Deployment, EhEvent, SbMessage } from '../../core/models';
+import {
+  AppResource,
+  BlobContainer,
+  CosmosItem,
+  Deployment,
+  EhEvent,
+  SbMessage,
+  StorageTable,
+  TableEntity,
+} from '../../core/models';
 import { WorkspaceUi } from '../../core/workspace-ui.service';
 import { IconComponent } from '../icon/icon.component';
 import { StatusPillComponent } from '../status-pill/status-pill.component';
@@ -694,6 +703,7 @@ function runtimeFor(stack: string): string {
                     <span class="mono trunc" [title]="msg.body">{{ msg.body }}</span>
                     <span class="badge mono">delivery {{ msg.deliveryCount }}</span>
                     <span class="mono tiny muted trunc" [title]="msg.lockToken ?? ''">lock {{ msg.lockToken ?? '—' }}</span>
+                    @if (msg.lockedUntilUtc) { <span class="mono tiny muted">expires {{ lockExpiryLabel(msg.lockedUntilUtc) }}</span> }
                     <span class="spacer"></span>
                     @if (msg.lockToken) {
                       <button class="btn small" type="button" [disabled]="store.busy()" (click)="completeQueueMessage(queue.name, msg)">
@@ -781,6 +791,7 @@ function runtimeFor(stack: string): string {
                         <span class="mono trunc" [title]="msg.body">{{ msg.body }}</span>
                         <span class="badge mono">delivery {{ msg.deliveryCount }}</span>
                         <span class="mono tiny muted trunc" [title]="msg.lockToken ?? ''">lock {{ msg.lockToken ?? '—' }}</span>
+                    @if (msg.lockedUntilUtc) { <span class="mono tiny muted">expires {{ lockExpiryLabel(msg.lockedUntilUtc) }}</span> }
                         <span class="spacer"></span>
                         @if (msg.lockToken) {
                           <button class="btn small" type="button" [disabled]="store.busy()" (click)="completeSubMessage(topic.name, sub.name, msg)">
@@ -901,6 +912,339 @@ function runtimeFor(stack: string): string {
                     </div>
                   }
                 }
+              </div>
+            }
+          }
+        </section>
+
+        <!-- ------------------------------------------------------ cosmos db -->
+        <section class="card pad" aria-label="Cosmos DB">
+          <div class="card-head">
+            <span class="section-label"><app-icon name="layers" /> Cosmos DB</span>
+            <span class="badge accent mono">{{ state.cosmos.account }}</span>
+            <span class="badge mono">{{ state.cosmos.databases.length }} database(s)</span>
+          </div>
+          <form class="inline-form first-form" (submit)="createCosmosDb($event)">
+            <label class="field grow">
+              <span class="field-label">Database name</span>
+              <input
+                class="input mono"
+                type="text"
+                placeholder="catalog"
+                autocomplete="off"
+                [value]="newCosmosDbName()"
+                (input)="onNewCosmosDbName($event)"
+              />
+            </label>
+            <button class="btn small" type="submit" [disabled]="store.busy() || !newCosmosDbName().trim()">
+              <app-icon name="plus" /> Create database
+            </button>
+          </form>
+          @if (state.cosmos.databases.length === 0) {
+            <p class="callout info small-callout">No databases yet — create one above.</p>
+          } @else {
+            @for (db of state.cosmos.databases; track db.name) {
+              <div class="entity-box">
+                <div class="row wrap-gap">
+                  <strong class="mono">{{ db.name }}</strong>
+                  <span class="badge mono">{{ db.containers.length }} container(s)</span>
+                </div>
+                <form class="inline-form" (submit)="createCosmosContainer($event, db.name)">
+                  <label class="field grow">
+                    <span class="field-label">Container name</span>
+                    <input
+                      class="input mono"
+                      type="text"
+                      placeholder="items"
+                      autocomplete="off"
+                      [value]="cosmosContainerNameFor(db.name)"
+                      (input)="onCosmosContainerName(db.name, $event)"
+                    />
+                  </label>
+                  <label class="field grow">
+                    <span class="field-label">Partition key path</span>
+                    <input
+                      class="input mono"
+                      type="text"
+                      placeholder="/category"
+                      autocomplete="off"
+                      [value]="cosmosContainerPkFor(db.name)"
+                      (input)="onCosmosContainerPk(db.name, $event)"
+                    />
+                  </label>
+                  <button
+                    class="btn small"
+                    type="submit"
+                    [disabled]="store.busy() || !cosmosContainerNameFor(db.name).trim()"
+                  >
+                    <app-icon name="plus" /> Create container
+                  </button>
+                </form>
+                @if (db.containers.length === 0) {
+                  <p class="muted tiny hint-line">No containers in this database yet.</p>
+                }
+                @for (container of db.containers; track container.name) {
+                  <div class="sub-box">
+                    <div class="row wrap-gap">
+                      <strong class="mono">{{ container.name }}</strong>
+                      <span class="badge mono">pk: {{ container.partitionKeyPath }}</span>
+                      <span class="badge mono">{{ container.items.length }} item(s)</span>
+                    </div>
+                    @if (container.items.length === 0) {
+                      <p class="muted tiny hint-line">No items in this container yet.</p>
+                    } @else {
+                      <div class="data-table" role="table" [attr.aria-label]="'Items in ' + container.name">
+                        <div class="data-row data-head" role="row">
+                          <span>Id</span><span>Partition key</span><span>Etag</span><span>Size</span><span></span>
+                        </div>
+                        @for (item of container.items; track item.id + '::' + item.partitionKey) {
+                          <div class="data-row" role="row">
+                            <span class="mono trunc" [title]="item.id">{{ item.id }}</span>
+                            <span class="mono trunc" [title]="item.partitionKey">{{ item.partitionKey }}</span>
+                            <span class="mono muted trunc" [title]="item.etag">{{ etagShort(item.etag) }}</span>
+                            <span class="mono">{{ formatBytes(item.body.length) }}</span>
+                            <button
+                              class="icon-btn small-icon"
+                              type="button"
+                              [disabled]="store.busy()"
+                              [attr.aria-label]="'Delete item ' + item.id"
+                              [title]="'Delete ' + item.id"
+                              (click)="deleteCosmosItem(db.name, container.name, item.id, item.partitionKey)"
+                            >
+                              <app-icon name="trash" />
+                            </button>
+                          </div>
+                        }
+                      </div>
+                    }
+                    <form class="upload-form" (submit)="createCosmosItem($event, db.name, container.name)">
+                      <label class="field grow">
+                        <span class="field-label">Item id</span>
+                        <input
+                          class="input mono"
+                          type="text"
+                          placeholder="item-1"
+                          autocomplete="off"
+                          [value]="cosmosItemIdFor(db.name, container.name)"
+                          (input)="onCosmosItemId(db.name, container.name, $event)"
+                        />
+                      </label>
+                      <label class="field grow">
+                        <span class="field-label">Partition key</span>
+                        <input
+                          class="input mono"
+                          type="text"
+                          placeholder="books"
+                          autocomplete="off"
+                          [value]="cosmosItemPkFor(db.name, container.name)"
+                          (input)="onCosmosItemPk(db.name, container.name, $event)"
+                        />
+                      </label>
+                      <label class="field grow">
+                        <span class="field-label">Body (JSON)</span>
+                        <textarea
+                          class="textarea mono"
+                          rows="2"
+                          placeholder="JSON body…"
+                          [value]="cosmosItemBodyFor(db.name, container.name)"
+                          (input)="onCosmosItemBody(db.name, container.name, $event)"
+                        ></textarea>
+                      </label>
+                      <label class="perm-check">
+                        <input
+                          type="checkbox"
+                          [checked]="cosmosItemUpsertFor(db.name, container.name)"
+                          (change)="onCosmosItemUpsert(db.name, container.name, $event)"
+                        />
+                        <span class="mono">upsert</span>
+                      </label>
+                      <button
+                        class="btn small"
+                        type="submit"
+                        [disabled]="store.busy() || !cosmosItemIdFor(db.name, container.name).trim()"
+                      >
+                        <app-icon name="plus" /> Create item
+                      </button>
+                    </form>
+                    <p class="muted tiny hint-line">
+                      Identity is (id, partition key) — the same id in two partitions coexists.
+                      Without <code class="mono">upsert</code>, a duplicate fails 409.
+                    </p>
+                    <div class="inline-form">
+                      <label class="field grow">
+                        <span class="field-label">Query WHERE (optional)</span>
+                        <input
+                          class="input mono"
+                          type="text"
+                          placeholder="c.category='books'"
+                          autocomplete="off"
+                          [value]="cosmosQueryWhereFor(db.name, container.name)"
+                          (input)="onCosmosQueryWhere(db.name, container.name, $event)"
+                        />
+                      </label>
+                      <button
+                        class="btn ghost small"
+                        type="button"
+                        [disabled]="store.busy()"
+                        (click)="runCosmosQuery(db.name, container.name)"
+                      >
+                        <app-icon name="search" /> Run query
+                      </button>
+                    </div>
+                    @if (cosmosQueryResultFor(db.name, container.name); as queryItems) {
+                      <p class="section-label sub-label">
+                        <app-icon name="list" /> Query result
+                        <span class="badge mono">{{ queryItems.length }} item(s)</span>
+                      </p>
+                      @if (queryItems.length === 0) {
+                        <p class="muted tiny">Query matched no items.</p>
+                      } @else {
+                        <ul class="plain-list">
+                          @for (hit of queryItems; track hit.id + '::' + hit.partitionKey) {
+                            <li class="mono tiny trunc" [title]="hit.body">{{ hit.body }}</li>
+                          }
+                        </ul>
+                      }
+                    }
+                  </div>
+                }
+              </div>
+            }
+          }
+        </section>
+
+        <!-- ------------------------------------------------------ table storage -->
+        <section class="card pad" aria-label="Table Storage">
+          <div class="card-head">
+            <span class="section-label"><app-icon name="list" /> Table Storage</span>
+            <span class="badge mono">{{ state.tables.length }} table(s)</span>
+          </div>
+          <form class="inline-form first-form" (submit)="createTable($event)">
+            <label class="field grow">
+              <span class="field-label">Table name</span>
+              <input
+                class="input mono"
+                type="text"
+                placeholder="customers"
+                autocomplete="off"
+                [value]="newTableName()"
+                (input)="onNewTableName($event)"
+              />
+            </label>
+            <button class="btn small" type="submit" [disabled]="store.busy() || !newTableName().trim()">
+              <app-icon name="plus" /> Create table
+            </button>
+          </form>
+          @if (state.tables.length === 0) {
+            <p class="callout info small-callout">No tables yet — create one above.</p>
+          } @else {
+            @for (table of state.tables; track table.name) {
+              <div class="entity-box">
+                <div class="row wrap-gap">
+                  <strong class="mono">{{ table.name }}</strong>
+                  <span class="badge mono">{{ table.entities.length }} entit{{ table.entities.length === 1 ? 'y' : 'ies' }}</span>
+                  @if (tableAppliedFilterFor(table.name)) {
+                    <span class="badge mono">
+                      pk = {{ tableAppliedFilterFor(table.name) }}: {{ filteredEntities(table).length }} match(es)
+                    </span>
+                  }
+                </div>
+                <div class="inline-form">
+                  <label class="field grow">
+                    <span class="field-label">Partition key filter (optional)</span>
+                    <input
+                      class="input mono"
+                      type="text"
+                      placeholder="customers"
+                      autocomplete="off"
+                      [value]="tableFilterFor(table.name)"
+                      (input)="onTableFilter(table.name, $event)"
+                    />
+                  </label>
+                  <button
+                    class="btn ghost small"
+                    type="button"
+                    [disabled]="store.busy()"
+                    (click)="applyTableFilter(table.name)"
+                  >
+                    <app-icon name="list" /> List
+                  </button>
+                </div>
+                @if (filteredEntities(table).length === 0) {
+                  <p class="muted tiny hint-line">
+                    No entities{{ tableAppliedFilterFor(table.name) ? ' for this partition key' : '' }} yet.
+                  </p>
+                } @else {
+                  <div class="data-table" role="table" [attr.aria-label]="'Entities in ' + table.name">
+                    <div class="data-row data-head" role="row">
+                      <span>Partition key</span><span>Row key</span><span>Properties</span><span>Etag</span><span></span>
+                    </div>
+                    @for (entity of filteredEntities(table); track entity.partitionKey + '::' + entity.rowKey) {
+                      <div class="data-row" role="row">
+                        <span class="mono trunc" [title]="entity.partitionKey">{{ entity.partitionKey }}</span>
+                        <span class="mono trunc" [title]="entity.rowKey">{{ entity.rowKey }}</span>
+                        <span class="mono muted trunc" [title]="propertiesSummary(entity)">{{ propertiesSummary(entity) }}</span>
+                        <span class="mono muted trunc" [title]="entity.etag">{{ etagShort(entity.etag) }}</span>
+                        <button
+                          class="icon-btn small-icon"
+                          type="button"
+                          [disabled]="store.busy()"
+                          [attr.aria-label]="'Delete entity ' + entity.rowKey"
+                          [title]="'Delete ' + entity.rowKey"
+                          (click)="deleteTableEntity(table.name, entity.partitionKey, entity.rowKey)"
+                        >
+                          <app-icon name="trash" />
+                        </button>
+                      </div>
+                    }
+                  </div>
+                }
+                <form class="inline-form" (submit)="upsertTableEntity($event, table.name)">
+                  <label class="field grow">
+                    <span class="field-label">Partition key</span>
+                    <input
+                      class="input mono"
+                      type="text"
+                      placeholder="customers"
+                      autocomplete="off"
+                      [value]="tableUpsertPkFor(table.name)"
+                      (input)="onTableUpsertPk(table.name, $event)"
+                    />
+                  </label>
+                  <label class="field grow">
+                    <span class="field-label">Row key</span>
+                    <input
+                      class="input mono"
+                      type="text"
+                      placeholder="ada-1"
+                      autocomplete="off"
+                      [value]="tableUpsertRkFor(table.name)"
+                      (input)="onTableUpsertRk(table.name, $event)"
+                    />
+                  </label>
+                  <label class="field grow">
+                    <span class="field-label">Properties</span>
+                    <input
+                      class="input mono"
+                      type="text"
+                      placeholder="name=Ada,city=London"
+                      autocomplete="off"
+                      [value]="tableUpsertPropsFor(table.name)"
+                      (input)="onTableUpsertProps(table.name, $event)"
+                    />
+                  </label>
+                  <button
+                    class="btn small"
+                    type="submit"
+                    [disabled]="store.busy() || !tableUpsertPkFor(table.name).trim() || !tableUpsertRkFor(table.name).trim()"
+                  >
+                    <app-icon name="plus" /> Upsert entity
+                  </button>
+                </form>
+                <p class="muted tiny hint-line">
+                  Properties parse as comma-separated <code class="mono">name=value</code> pairs,
+                  e.g. <code class="mono">name=Ada,city=London</code>.
+                </p>
               </div>
             }
           }
@@ -1197,8 +1541,8 @@ export class ResourceExplorerComponent {
   protected readonly newTopicSubName = signal('');
   protected readonly queueBodies = signal<Record<string, string>>({});
   protected readonly topicBodies = signal<Record<string, string>>({});
-  protected readonly queueReceived = signal<Record<string, SbMessage[]>>({});
-  protected readonly subReceived = signal<Record<string, SbMessage[]>>({});
+  /* No local "received" copies: locked messages are derived from live state
+     (see queueReceivedFor), so tokens can never go stale here. */
 
   /* Event Hubs */
   protected readonly newHubName = signal('');
@@ -1217,6 +1561,26 @@ export class ResourceExplorerComponent {
   protected readonly vaultShowResults = signal<Record<string, KvShowDisplay>>({});
   protected readonly vaultGrantPrincipals = signal<Record<string, string>>({});
   protected readonly vaultGrantPerms = signal<Record<string, string[]>>({});
+
+  /* Cosmos DB (per-container drafts keyed by db::container) */
+  protected readonly newCosmosDbName = signal('');
+  protected readonly cosmosContainerNames = signal<Record<string, string>>({});
+  protected readonly cosmosContainerPkPaths = signal<Record<string, string>>({});
+  protected readonly cosmosItemIds = signal<Record<string, string>>({});
+  protected readonly cosmosItemPks = signal<Record<string, string>>({});
+  protected readonly cosmosItemBodies = signal<Record<string, string>>({});
+  protected readonly cosmosItemUpserts = signal<Record<string, boolean>>({});
+  protected readonly cosmosQueryWheres = signal<Record<string, string>>({});
+  protected readonly cosmosQueryResults = signal<Record<string, CosmosItem[]>>({});
+
+  /* Table Storage (per-table drafts; the partition filter is applied
+     client-side against state via tableAppliedFilters) */
+  protected readonly newTableName = signal('');
+  protected readonly tableUpsertPks = signal<Record<string, string>>({});
+  protected readonly tableUpsertRks = signal<Record<string, string>>({});
+  protected readonly tableUpsertProps = signal<Record<string, string>>({});
+  protected readonly tableFilterInputs = signal<Record<string, string>>({});
+  protected readonly tableAppliedFilters = signal<Record<string, string>>({});
 
   private syncedAppName = '';
 
@@ -1317,16 +1681,36 @@ export class ResourceExplorerComponent {
     return this.textFor(this.topicBodies, topic);
   }
 
+  /**
+   * Locked messages for this card, derived from live state rather than a
+   * component-local copy taken at receive time. A local copy goes stale the
+   * moment the lock is settled elsewhere (Explorer, CLI) or expires: its
+   * Complete/Abandon buttons would keep firing a dead token and fail, and a
+   * second Receive would orphan the first lock. State-derived rows always
+   * carry the current token and disappear as soon as the lock is gone.
+   */
   protected queueReceivedFor(queue: string): SbMessage[] {
-    return this.queueReceived()[queue] ?? [];
-  }
-
-  private subKey(topic: string, subscription: string): string {
-    return `${topic}::${subscription}`;
+    const messages = this.store.state()?.serviceBus.queues.find((q) => q.name === queue)?.messages ?? [];
+    return messages.filter((m) => m.lockToken);
   }
 
   protected subReceivedFor(topic: string, subscription: string): SbMessage[] {
-    return this.subReceived()[this.subKey(topic, subscription)] ?? [];
+    const messages =
+      this.store
+        .state()
+        ?.serviceBus.topics.find((t) => t.name === topic)
+        ?.subscriptions.find((s) => s.name === subscription)?.messages ?? [];
+    return messages.filter((m) => m.lockToken);
+  }
+
+  /** Current lock token for a message id in live state (never a stale copy). */
+  private currentLockToken(messages: SbMessage[] | undefined, id: string): string | null {
+    return messages?.find((m) => m.id === id)?.lockToken ?? null;
+  }
+
+  protected lockExpiryLabel(iso: string): string {
+    const d = new Date(iso);
+    return Number.isNaN(d.getTime()) ? iso : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
   }
 
   protected hubBodyFor(hub: string): string {
@@ -1375,6 +1759,92 @@ export class ResourceExplorerComponent {
 
   protected grantPermSelected(vault: string, perm: string): boolean {
     return this.vaultGrantPermsFor(vault).includes(perm);
+  }
+
+  /* Cosmos DB + Table Storage drafts/helpers */
+  protected cosmosKey(db: string, container: string): string {
+    return `${db}::${container}`;
+  }
+
+  protected cosmosContainerNameFor(db: string): string {
+    return this.textFor(this.cosmosContainerNames, db);
+  }
+
+  protected cosmosContainerPkFor(db: string): string {
+    return this.cosmosContainerPkPaths()[db] || '/category';
+  }
+
+  protected cosmosItemIdFor(db: string, container: string): string {
+    return this.textFor(this.cosmosItemIds, this.cosmosKey(db, container));
+  }
+
+  protected cosmosItemPkFor(db: string, container: string): string {
+    return this.textFor(this.cosmosItemPks, this.cosmosKey(db, container));
+  }
+
+  protected cosmosItemBodyFor(db: string, container: string): string {
+    return this.textFor(this.cosmosItemBodies, this.cosmosKey(db, container));
+  }
+
+  protected cosmosItemUpsertFor(db: string, container: string): boolean {
+    return this.cosmosItemUpserts()[this.cosmosKey(db, container)] ?? false;
+  }
+
+  protected cosmosQueryWhereFor(db: string, container: string): string {
+    return this.textFor(this.cosmosQueryWheres, this.cosmosKey(db, container));
+  }
+
+  protected cosmosQueryResultFor(db: string, container: string): CosmosItem[] | undefined {
+    return this.cosmosQueryResults()[this.cosmosKey(db, container)];
+  }
+
+  protected etagShort(etag: string): string {
+    return etag.length > 12 ? `${etag.slice(0, 12)}…` : etag;
+  }
+
+  protected tableUpsertPkFor(table: string): string {
+    return this.textFor(this.tableUpsertPks, table);
+  }
+
+  protected tableUpsertRkFor(table: string): string {
+    return this.textFor(this.tableUpsertRks, table);
+  }
+
+  protected tableUpsertPropsFor(table: string): string {
+    return this.textFor(this.tableUpsertProps, table);
+  }
+
+  protected tableFilterFor(table: string): string {
+    return this.textFor(this.tableFilterInputs, table);
+  }
+
+  protected tableAppliedFilterFor(table: string): string {
+    return this.textFor(this.tableAppliedFilters, table);
+  }
+
+  /** Entities after the applied partition filter (client-side; state already
+   *  carries every entity, so List needs no extra API call). */
+  protected filteredEntities(table: StorageTable): TableEntity[] {
+    const all = table.entities ?? [];
+    const pk = this.tableAppliedFilterFor(table.name).trim();
+    return pk ? all.filter((e) => e.partitionKey === pk) : all;
+  }
+
+  protected propertiesSummary(entity: TableEntity): string {
+    const entries = Object.entries(entity.properties ?? {});
+    return entries.length > 0 ? entries.map(([key, value]) => `${key}=${value}`).join(', ') : '—';
+  }
+
+  private parseTableProps(text: string): Record<string, string> {
+    const props: Record<string, string> = {};
+    for (const part of text.split(',')) {
+      const eq = part.indexOf('=');
+      if (eq <= 0) continue;
+      const key = part.slice(0, eq).trim();
+      const value = part.slice(eq + 1).trim();
+      if (key) props[key] = value;
+    }
+    return props;
   }
 
   /* -------------------------------------------------------------- inputs */
@@ -1502,6 +1972,60 @@ export class ResourceExplorerComponent {
       const next = checked ? [...current, perm] : current.filter((p) => p !== perm);
       return { ...map, [vault]: next };
     });
+  }
+
+  protected onNewCosmosDbName(event: Event): void {
+    this.newCosmosDbName.set(this.inputValue(event));
+  }
+
+  protected onCosmosContainerName(db: string, event: Event): void {
+    this.setText(this.cosmosContainerNames, db, this.inputValue(event));
+  }
+
+  protected onCosmosContainerPk(db: string, event: Event): void {
+    this.setText(this.cosmosContainerPkPaths, db, this.inputValue(event));
+  }
+
+  protected onCosmosItemId(db: string, container: string, event: Event): void {
+    this.setText(this.cosmosItemIds, this.cosmosKey(db, container), this.inputValue(event));
+  }
+
+  protected onCosmosItemPk(db: string, container: string, event: Event): void {
+    this.setText(this.cosmosItemPks, this.cosmosKey(db, container), this.inputValue(event));
+  }
+
+  protected onCosmosItemBody(db: string, container: string, event: Event): void {
+    this.setText(this.cosmosItemBodies, this.cosmosKey(db, container), (event.target as HTMLTextAreaElement).value);
+  }
+
+  protected onCosmosItemUpsert(db: string, container: string, event: Event): void {
+    const key = this.cosmosKey(db, container);
+    const checked = (event.target as HTMLInputElement).checked;
+    this.cosmosItemUpserts.update((map) => ({ ...map, [key]: checked }));
+  }
+
+  protected onCosmosQueryWhere(db: string, container: string, event: Event): void {
+    this.setText(this.cosmosQueryWheres, this.cosmosKey(db, container), this.inputValue(event));
+  }
+
+  protected onNewTableName(event: Event): void {
+    this.newTableName.set(this.inputValue(event));
+  }
+
+  protected onTableUpsertPk(table: string, event: Event): void {
+    this.setText(this.tableUpsertPks, table, this.inputValue(event));
+  }
+
+  protected onTableUpsertRk(table: string, event: Event): void {
+    this.setText(this.tableUpsertRks, table, this.inputValue(event));
+  }
+
+  protected onTableUpsertProps(table: string, event: Event): void {
+    this.setText(this.tableUpsertProps, table, this.inputValue(event));
+  }
+
+  protected onTableFilter(table: string, event: Event): void {
+    this.setText(this.tableFilterInputs, table, this.inputValue(event));
   }
 
   /* -------------------------------------------------------------- actions */
@@ -1713,8 +2237,9 @@ export class ResourceExplorerComponent {
 
   protected async receiveFromQueue(queue: string): Promise<void> {
     try {
-      const messages = await this.store.sbReceiveQueue(queue);
-      this.queueReceived.update((map) => ({ ...map, [queue]: messages }));
+      /* LabStore refreshes state from the server, and queueReceivedFor derives
+         the locked row from that state — nothing local to keep in sync. */
+      await this.store.sbReceiveQueue(queue);
     } catch {
       /* LabStore already logged + toasted the failure. */
     }
@@ -1722,56 +2247,59 @@ export class ResourceExplorerComponent {
 
   protected async receiveFromSubscription(topic: string, subscription: string): Promise<void> {
     try {
-      const messages = await this.store.sbReceiveTopicSubscription(topic, subscription);
-      this.subReceived.update((map) => ({ ...map, [this.subKey(topic, subscription)]: messages }));
+      await this.store.sbReceiveTopicSubscription(topic, subscription);
     } catch {
       /* LabStore already logged + toasted the failure. */
     }
   }
 
-  private forgetReceived(messages: SbMessage[], lockToken: string): SbMessage[] {
-    return messages.filter((m) => m.lockToken !== lockToken);
-  }
-
   protected async completeQueueMessage(queue: string, msg: SbMessage): Promise<void> {
-    if (!msg.lockToken) return;
+    const messages = this.store.state()?.serviceBus.queues.find((q) => q.name === queue)?.messages;
+    const lockToken = this.currentLockToken(messages, msg.id);
+    if (!lockToken) return;
     try {
-      await this.store.sbCompleteQueue(queue, msg.lockToken);
-      this.queueReceived.update((map) => ({ ...map, [queue]: this.forgetReceived(map[queue] ?? [], msg.lockToken!) }));
+      await this.store.sbCompleteQueue(queue, lockToken);
     } catch {
-      /* LabStore already logged + toasted the failure. */
+      /* LabStore already logged + toasted the failure (and refreshed state). */
     }
   }
 
   protected async abandonQueueMessage(queue: string, msg: SbMessage): Promise<void> {
-    if (!msg.lockToken) return;
+    const messages = this.store.state()?.serviceBus.queues.find((q) => q.name === queue)?.messages;
+    const lockToken = this.currentLockToken(messages, msg.id);
+    if (!lockToken) return;
     try {
-      await this.store.sbAbandonQueue(queue, msg.lockToken);
-      this.queueReceived.update((map) => ({ ...map, [queue]: this.forgetReceived(map[queue] ?? [], msg.lockToken!) }));
+      await this.store.sbAbandonQueue(queue, lockToken);
     } catch {
-      /* LabStore already logged + toasted the failure. */
+      /* LabStore already logged + toasted the failure (and refreshed state). */
     }
   }
 
   protected async completeSubMessage(topic: string, subscription: string, msg: SbMessage): Promise<void> {
-    if (!msg.lockToken) return;
-    const key = this.subKey(topic, subscription);
+    const messages = this.store
+      .state()
+      ?.serviceBus.topics.find((t) => t.name === topic)
+      ?.subscriptions.find((s) => s.name === subscription)?.messages;
+    const lockToken = this.currentLockToken(messages, msg.id);
+    if (!lockToken) return;
     try {
-      await this.store.sbCompleteTopicSubscription(topic, subscription, msg.lockToken);
-      this.subReceived.update((map) => ({ ...map, [key]: this.forgetReceived(map[key] ?? [], msg.lockToken!) }));
+      await this.store.sbCompleteTopicSubscription(topic, subscription, lockToken);
     } catch {
-      /* LabStore already logged + toasted the failure. */
+      /* LabStore already logged + toasted the failure (and refreshed state). */
     }
   }
 
   protected async abandonSubMessage(topic: string, subscription: string, msg: SbMessage): Promise<void> {
-    if (!msg.lockToken) return;
-    const key = this.subKey(topic, subscription);
+    const messages = this.store
+      .state()
+      ?.serviceBus.topics.find((t) => t.name === topic)
+      ?.subscriptions.find((s) => s.name === subscription)?.messages;
+    const lockToken = this.currentLockToken(messages, msg.id);
+    if (!lockToken) return;
     try {
-      await this.store.sbAbandonTopicSubscription(topic, subscription, msg.lockToken);
-      this.subReceived.update((map) => ({ ...map, [key]: this.forgetReceived(map[key] ?? [], msg.lockToken!) }));
+      await this.store.sbAbandonTopicSubscription(topic, subscription, lockToken);
     } catch {
-      /* LabStore already logged + toasted the failure. */
+      /* LabStore already logged + toasted the failure (and refreshed state). */
     }
   }
 
@@ -1870,5 +2398,123 @@ export class ResourceExplorerComponent {
     } catch {
       /* LabStore already logged + toasted the failure. */
     }
+  }
+
+  /* -------------------------------------------------------------- cosmos db */
+
+  protected async createCosmosDb(event: Event): Promise<void> {
+    event.preventDefault();
+    const name = this.newCosmosDbName().trim();
+    if (!name || this.store.busy()) return;
+    try {
+      await this.store.cosmosCreateDb(name);
+      this.newCosmosDbName.set('');
+    } catch {
+      /* LabStore already logged + toasted the failure. */
+    }
+  }
+
+  protected async createCosmosContainer(event: Event, db: string): Promise<void> {
+    event.preventDefault();
+    const name = this.cosmosContainerNameFor(db).trim();
+    if (!name || this.store.busy()) return;
+    const partitionKeyPath = this.cosmosContainerPkFor(db).trim();
+    try {
+      await this.store.cosmosCreateContainer(db, name, partitionKeyPath ? partitionKeyPath : undefined);
+      this.setText(this.cosmosContainerNames, db, '');
+      this.setText(this.cosmosContainerPkPaths, db, '');
+    } catch {
+      /* LabStore already logged + toasted the failure. */
+    }
+  }
+
+  protected async createCosmosItem(event: Event, db: string, container: string): Promise<void> {
+    event.preventDefault();
+    const key = this.cosmosKey(db, container);
+    const id = this.cosmosItemIdFor(db, container).trim();
+    if (!id || this.store.busy()) return;
+    try {
+      await this.store.cosmosCreateItem(
+        db,
+        container,
+        id,
+        this.cosmosItemPkFor(db, container),
+        this.cosmosItemBodyFor(db, container),
+        this.cosmosItemUpsertFor(db, container),
+      );
+      this.setText(this.cosmosItemIds, key, '');
+      this.setText(this.cosmosItemPks, key, '');
+      this.setText(this.cosmosItemBodies, key, '');
+      this.cosmosItemUpserts.update((map) => ({ ...map, [key]: false }));
+    } catch {
+      /* LabStore already logged + toasted the failure. */
+    }
+  }
+
+  protected async deleteCosmosItem(db: string, container: string, id: string, partitionKey: string): Promise<void> {
+    try {
+      await this.store.cosmosDeleteItem(db, container, id, partitionKey);
+    } catch {
+      /* LabStore already logged + toasted the failure. */
+    }
+  }
+
+  protected async runCosmosQuery(db: string, container: string): Promise<void> {
+    const where = this.cosmosQueryWhereFor(db, container).trim();
+    try {
+      const items = await this.store.cosmosQuery(db, container, where ? where : undefined);
+      this.cosmosQueryResults.update((map) => ({ ...map, [this.cosmosKey(db, container)]: items }));
+    } catch {
+      /* LabStore already logged + toasted the failure. */
+    }
+  }
+
+  /* ----------------------------------------------------------- table storage */
+
+  protected async createTable(event: Event): Promise<void> {
+    event.preventDefault();
+    const name = this.newTableName().trim();
+    if (!name || this.store.busy()) return;
+    try {
+      await this.store.tableCreate(name);
+      this.newTableName.set('');
+    } catch {
+      /* LabStore already logged + toasted the failure. */
+    }
+  }
+
+  protected async upsertTableEntity(event: Event, table: string): Promise<void> {
+    event.preventDefault();
+    const partitionKey = this.tableUpsertPkFor(table).trim();
+    const rowKey = this.tableUpsertRkFor(table).trim();
+    if (!partitionKey || !rowKey || this.store.busy()) return;
+    try {
+      await this.store.tableUpsertEntity(
+        table,
+        partitionKey,
+        rowKey,
+        this.parseTableProps(this.tableUpsertPropsFor(table)),
+        true,
+      );
+      this.setText(this.tableUpsertPks, table, '');
+      this.setText(this.tableUpsertRks, table, '');
+      this.setText(this.tableUpsertProps, table, '');
+    } catch {
+      /* LabStore already logged + toasted the failure. */
+    }
+  }
+
+  protected async deleteTableEntity(table: string, partitionKey: string, rowKey: string): Promise<void> {
+    try {
+      await this.store.tableDeleteEntity(table, partitionKey, rowKey);
+    } catch {
+      /* LabStore already logged + toasted the failure. */
+    }
+  }
+
+  /** Applies the partition-key filter client-side (state already holds every
+   *  entity) — no API call; the table re-renders from the applied signal. */
+  protected applyTableFilter(table: string): void {
+    this.setText(this.tableAppliedFilters, table, this.tableFilterFor(table).trim());
   }
 }

@@ -7,12 +7,14 @@ import {
   Check,
   CheckResult,
   CliResult,
+  CosmosItem,
   EhEvent,
   InvokeResult,
   LabState,
   PipelineRun,
   SbMessage,
   SetupOp,
+  TableEntity,
 } from './models';
 
 export interface PipelineRunResponse {
@@ -60,6 +62,30 @@ export interface TriggerFireResponse {
   status: number;
   body: string;
   invocations: number;
+  state?: LabState;
+}
+
+/* Cosmos DB + Table Storage payloads (SPEC §8). Mutations return the full
+   LabState; read endpoints return only the payload below. `state` is
+   optional: accepted when present so LabStore can avoid an extra refresh. */
+export interface CosmosQueryResponse {
+  items: CosmosItem[];
+  count: number;
+  state?: LabState;
+}
+
+export interface CosmosItemResponse {
+  item: CosmosItem;
+  state?: LabState;
+}
+
+export interface TableListResponse {
+  entities: TableEntity[];
+  state?: LabState;
+}
+
+export interface TableEntityResponse {
+  entity: TableEntity;
   state?: LabState;
 }
 
@@ -503,6 +529,181 @@ export class ApiService {
           `${ApiService.BASE}/apps/${encodeURIComponent(app)}/triggers/${encodeURIComponent(fn)}/fire`,
           {},
         ),
+      ),
+    );
+  }
+
+  /* ------------------------------------------------- cosmos db + tables (§8) */
+
+  /**
+   * Like `request`, but preserves the HTTP status on the thrown Error
+   * (`(err as { status?: number }).status`) so LabStore can tell a 404
+   * "not found — return null quietly" apart from a real failure. Only used
+   * by the new single-item/entity GETs; existing methods keep `request`.
+   */
+  private async requestWithStatus<T>(promise: Promise<T>): Promise<T> {
+    try {
+      return await promise;
+    } catch (err) {
+      const wrapped = new Error(ApiService.message(err)) as Error & { status?: number };
+      if (err instanceof HttpErrorResponse) wrapped.status = err.status;
+      throw wrapped;
+    }
+  }
+
+  cosmosCreateDb(name: string): Promise<LabState> {
+    return this.request(
+      firstValueFrom(this.http.post<LabState>(`${ApiService.BASE}/cosmos/dbs`, { name })),
+    );
+  }
+
+  cosmosCreateContainer(db: string, name: string, partitionKeyPath?: string): Promise<LabState> {
+    return this.request(
+      firstValueFrom(
+        this.http.post<LabState>(`${ApiService.BASE}/cosmos/dbs/${encodeURIComponent(db)}/containers`, {
+          name,
+          partitionKeyPath: partitionKeyPath ? partitionKeyPath : undefined,
+        }),
+      ),
+    );
+  }
+
+  cosmosCreateItem(
+    db: string,
+    container: string,
+    id: string,
+    partitionKey: string,
+    body: string,
+    upsert?: boolean,
+  ): Promise<LabState> {
+    return this.request(
+      firstValueFrom(
+        this.http.post<LabState>(
+          `${ApiService.BASE}/cosmos/dbs/${encodeURIComponent(db)}/containers/${encodeURIComponent(container)}/items`,
+          { id, partitionKey, body, upsert: upsert ? true : undefined },
+        ),
+      ),
+    );
+  }
+
+  cosmosGetItem(
+    db: string,
+    container: string,
+    id: string,
+    partitionKey: string,
+  ): Promise<CosmosItemResponse> {
+    const params = new HttpParams().set('partitionKey', partitionKey);
+    return this.requestWithStatus(
+      firstValueFrom(
+        this.http.get<CosmosItemResponse>(
+          `${ApiService.BASE}/cosmos/dbs/${encodeURIComponent(db)}/containers/${encodeURIComponent(container)}/items/${encodeURIComponent(id)}`,
+          { params },
+        ),
+      ),
+    );
+  }
+
+  /** PUT replace/upsert: overwrites (creating when absent), 412 on stale ifMatch. */
+  cosmosReplaceItem(
+    db: string,
+    container: string,
+    id: string,
+    partitionKey: string,
+    body: string,
+    ifMatch?: string,
+  ): Promise<LabState> {
+    return this.request(
+      firstValueFrom(
+        this.http.put<LabState>(
+          `${ApiService.BASE}/cosmos/dbs/${encodeURIComponent(db)}/containers/${encodeURIComponent(container)}/items/${encodeURIComponent(id)}`,
+          { partitionKey, body, ifMatch: ifMatch ? ifMatch : undefined },
+        ),
+      ),
+    );
+  }
+
+  cosmosDeleteItem(db: string, container: string, id: string, partitionKey: string): Promise<LabState> {
+    const params = new HttpParams().set('partitionKey', partitionKey);
+    return this.request(
+      firstValueFrom(
+        this.http.delete<LabState>(
+          `${ApiService.BASE}/cosmos/dbs/${encodeURIComponent(db)}/containers/${encodeURIComponent(container)}/items/${encodeURIComponent(id)}`,
+          { params },
+        ),
+      ),
+    );
+  }
+
+  cosmosQuery(db: string, container: string, where?: string): Promise<CosmosQueryResponse> {
+    return this.request(
+      firstValueFrom(
+        this.http.post<CosmosQueryResponse>(
+          `${ApiService.BASE}/cosmos/dbs/${encodeURIComponent(db)}/containers/${encodeURIComponent(container)}/items/query`,
+          { where: where ? where : undefined },
+        ),
+      ),
+    );
+  }
+
+  createTable(name: string): Promise<LabState> {
+    return this.request(
+      firstValueFrom(this.http.post<LabState>(`${ApiService.BASE}/tables`, { name })),
+    );
+  }
+
+  tableUpsertEntity(
+    table: string,
+    partitionKey: string,
+    rowKey: string,
+    properties: Record<string, string>,
+    upsert?: boolean,
+    ifMatch?: string,
+  ): Promise<LabState> {
+    return this.request(
+      firstValueFrom(
+        this.http.post<LabState>(`${ApiService.BASE}/tables/${encodeURIComponent(table)}/entities`, {
+          partitionKey,
+          rowKey,
+          properties,
+          upsert: upsert ? true : undefined,
+          ifMatch: ifMatch ? ifMatch : undefined,
+        }),
+      ),
+    );
+  }
+
+  tableGetEntity(table: string, partitionKey: string, rowKey: string): Promise<TableEntityResponse> {
+    const params = new HttpParams().set('partitionKey', partitionKey);
+    return this.requestWithStatus(
+      firstValueFrom(
+        this.http.get<TableEntityResponse>(
+          `${ApiService.BASE}/tables/${encodeURIComponent(table)}/entities/${encodeURIComponent(rowKey)}`,
+          { params },
+        ),
+      ),
+    );
+  }
+
+  tableDeleteEntity(table: string, partitionKey: string, rowKey: string): Promise<LabState> {
+    const params = new HttpParams().set('partitionKey', partitionKey);
+    return this.request(
+      firstValueFrom(
+        this.http.delete<LabState>(
+          `${ApiService.BASE}/tables/${encodeURIComponent(table)}/entities/${encodeURIComponent(rowKey)}`,
+          { params },
+        ),
+      ),
+    );
+  }
+
+  tableListEntities(table: string, partitionKey?: string): Promise<TableListResponse> {
+    let params = new HttpParams();
+    if (partitionKey) params = params.set('partitionKey', partitionKey);
+    return this.request(
+      firstValueFrom(
+        this.http.get<TableListResponse>(`${ApiService.BASE}/tables/${encodeURIComponent(table)}/entities`, {
+          params,
+        }),
       ),
     );
   }

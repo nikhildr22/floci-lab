@@ -195,6 +195,8 @@ public sealed class SbMessage
     public int DeliveryCount { get; set; }
     public string? LockedBy { get; set; }
     public string? LockToken { get; set; }
+    /// <summary>ISO-8601 UTC moment the peek-lock expires (set on receive, cleared on unlock).</summary>
+    public string? LockedUntilUtc { get; set; }
     public string? DeadLetterReason { get; set; }
 }
 
@@ -273,6 +275,52 @@ public sealed class KeyVault
     public List<VaultSecret> Secrets { get; set; } = [];
 }
 
+/* --------------------------------------------------- cosmos + tables (§8) */
+
+public sealed class CosmosItem
+{
+    public string Id { get; set; } = "";
+    public string PartitionKey { get; set; } = "";
+    /* JSON document stored verbatim (raw text), as in the real SQL API. */
+    public string Body { get; set; } = "";
+    public string Etag { get; set; } = "";
+    public string LastModified { get; set; } = "";
+}
+
+public sealed class CosmosContainer
+{
+    public string Name { get; set; } = "";
+    public string PartitionKeyPath { get; set; } = "/category";
+    public List<CosmosItem> Items { get; set; } = [];
+}
+
+public sealed class CosmosDb
+{
+    public string Name { get; set; } = "";
+    public List<CosmosContainer> Containers { get; set; } = [];
+}
+
+public sealed class CosmosInfo
+{
+    public string Account { get; set; } = "cosmos-floci-lab";
+    public List<CosmosDb> Databases { get; set; } = [];
+}
+
+public sealed class TableEntity
+{
+    public string PartitionKey { get; set; } = "";
+    public string RowKey { get; set; } = "";
+    public Dictionary<string, string> Properties { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    public string Etag { get; set; } = "";
+    public string Timestamp { get; set; } = "";
+}
+
+public sealed class StorageTable
+{
+    public string Name { get; set; } = "";
+    public List<TableEntity> Entities { get; set; } = [];
+}
+
 public sealed class LabState
 {
     public string Account { get; set; } = "devstoreaccount1";
@@ -293,6 +341,9 @@ public sealed class LabState
     public ServiceBusInfo ServiceBus { get; set; } = new();
     public EventHubsInfo EventHubs { get; set; } = new();
     public List<KeyVault> KeyVaults { get; set; } = [];
+    /* Simulated Cosmos DB (SQL API) + Table Storage (SPEC §8). */
+    public CosmosInfo Cosmos { get; set; } = new();
+    public List<StorageTable> Tables { get; set; } = [];
 
     [JsonIgnore]
     public Dictionary<string, string> SecretStore { get; set; } = new(StringComparer.OrdinalIgnoreCase);
@@ -305,6 +356,10 @@ public sealed class LabState
 
     [JsonIgnore]
     public int NextRunId { get; set; } = 1;
+
+    /* Global etag counter for Cosmos items and Table entities ("etag-N"). */
+    [JsonIgnore]
+    public int NextEtag { get; set; } = 1;
 
     /* Global counters for Service Bus message ids ("msg-N") and lock tokens ("lock-N"). */
     [JsonIgnore]
@@ -363,6 +418,14 @@ public sealed class SetupOp
     public List<VaultPolicy>? Policies { get; set; }
     public string? Principal { get; set; }
     public List<string>? Permissions { get; set; }
+    /* §8 setup-op fields. `Name` doubles as the table name for createTable;
+       `Table` carries the seedTableEntity table reference. */
+    public string? Db { get; set; }
+    public string? Id { get; set; }
+    public string? PartitionKeyPath { get; set; }
+    public string? RowKey { get; set; }
+    public string? Table { get; set; }
+    public Dictionary<string, string>? Properties { get; set; }
 }
 
 public sealed class CreateAppRequest
@@ -446,6 +509,15 @@ public sealed class CheckItem
     public bool? Enabled { get; set; }
     public int? Count { get; set; }
     public string? Vault { get; set; }
+    /* §8 check fields. `Name` is reused as the table name for `table`
+       checks; `Table` is the tableEntity check's table reference (with
+       `Name` as fallback). `Container`, `BodyIncludes` and `MinCount`
+       above already serve the cosmosItem check. */
+    public string? Db { get; set; }
+    public string? Id { get; set; }
+    public string? PartitionKey { get; set; }
+    public string? RowKey { get; set; }
+    public string? Table { get; set; }
 }
 
 public sealed class CliRequest { public string? Command { get; set; } }
@@ -512,6 +584,45 @@ public sealed class AddFunctionRequest
     public string? Name { get; set; }
     public List<string>? Methods { get; set; }
     public string? Trigger { get; set; }
+}
+
+/* ---------------------------------------------- cosmos + table DTOs (§8) */
+
+public sealed class CreateCosmosDbRequest { public string? Name { get; set; } }
+
+public sealed class CreateCosmosContainerRequest
+{
+    public string? Name { get; set; }
+    public string? PartitionKeyPath { get; set; }
+}
+
+public sealed class CosmosItemRequest
+{
+    public string? Id { get; set; }
+    public string? PartitionKey { get; set; }
+    public string? Body { get; set; }
+    public bool? Upsert { get; set; }
+    public string? IfMatch { get; set; }
+}
+
+public sealed class CosmosReplaceRequest
+{
+    public string? PartitionKey { get; set; }
+    public string? Body { get; set; }
+    public string? IfMatch { get; set; }
+}
+
+public sealed class CosmosQueryRequest { public string? Where { get; set; } }
+
+public sealed class CreateTableRequest { public string? Name { get; set; } }
+
+public sealed class TableEntityRequest
+{
+    public string? PartitionKey { get; set; }
+    public string? RowKey { get; set; }
+    public Dictionary<string, string>? Properties { get; set; }
+    public bool? Upsert { get; set; }
+    public string? IfMatch { get; set; }
 }
 
 public sealed class InvokeResult
