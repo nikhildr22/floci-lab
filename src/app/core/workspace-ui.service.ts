@@ -2,6 +2,16 @@ import { Injectable, signal } from '@angular/core';
 
 export type DockTab = 'pipeline' | 'resources' | 'requests' | 'cli';
 
+const REAL_MODE_KEY = 'floci-lab.realMode.v1';
+
+function readRealMode(): boolean {
+  try {
+    return typeof localStorage !== 'undefined' && localStorage.getItem(REAL_MODE_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
 /** Ephemeral workspace UI state: which dock is open, what's selected/focused. */
 @Injectable({ providedIn: 'root' })
 export class WorkspaceUi {
@@ -10,12 +20,27 @@ export class WorkspaceUi {
   private readonly _selectedSlot = signal<'production' | 'staging'>('production');
   private readonly _yamlFocus = signal<{ marker: string; at: number } | null>(null);
   private readonly _cliPrefill = signal<string>('');
+  private readonly _realMode = signal<boolean>(readRealMode());
 
   readonly dock = this._dock.asReadonly();
   readonly selectedApp = this._selectedApp.asReadonly();
   readonly selectedSlot = this._selectedSlot.asReadonly();
   readonly yamlFocus = this._yamlFocus.asReadonly();
   readonly cliPrefill = this._cliPrefill.asReadonly();
+  readonly realMode = this._realMode.asReadonly();
+
+  setRealMode(realMode: boolean): void {
+    this._realMode.set(realMode);
+    try {
+      localStorage.setItem(REAL_MODE_KEY, realMode ? 'true' : 'false');
+    } catch {
+      /* Storage unavailable (private mode / SSR): the in-memory mode still applies. */
+    }
+  }
+
+  toggleRealMode(): void {
+    this.setRealMode(!this._realMode());
+  }
 
   openDock(tab: DockTab): void {
     this._dock.set(tab);

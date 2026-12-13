@@ -399,5 +399,152 @@ floci redis redis-floci-lab INCR counter:visits
 TTL expiry is lazy here; \`GET\` on a missing key returns \`(nil)\`, and the wrong type returns \`WRONGTYPE\`.`
       }
     ]
+  },
+  {
+    id: 'real-floci-az',
+    title: 'Real floci-az emulator',
+    icon: 'cloud',
+    cards: [
+      {
+        id: 'real-two-worlds',
+        title: 'Two worlds: sim vs real',
+        icon: 'cloud',
+        summary: 'Floci Lab sim on :5080 vs the real floci-az emulator on :4577 + Floci UI on :4500.',
+        body: `Floci Lab has two worlds. Do not mix their state.
+
+- **Sim (this app)**: the API on \`http://localhost:5080\` holds everything in memory. Lessons, challenges and the sandbox reset on API restart — nothing here touches Docker
+- **Real**: the \`floci-az\` container on \`http://localhost:4577\` plus the Floci UI container on \`http://localhost:4500\`. State lives in the emulator (and in engine containers it spawns), so recreating the container without persistence can lose it
+
+Use the sim to learn the contract fast and fail safely. Use real when you need actual SDKs, \`az\`, or a live engine.
+
+Check what is real before trusting a URL:
+
+floci az status -o json
+docker ps
+
+- \`floci az status -o json\` reports the container, image version and \`reachable: true\`
+- \`docker ps\` shows \`floci-az\`, \`floci-az-ui\`, and any engine containers (Postgres, MySQL, Redis, ...) the emulator started`
+      },
+      {
+        id: 'real-setup-env',
+        title: 'Setup once: floci az setup + env',
+        icon: 'settings',
+        summary: 'Isolated az cloud + connection-string env — skip either one and az can hit real Azure.',
+        body: `Data plane and control plane are wired differently. Get both right once per shell, or \`az\` talks to real Azure.
+
+floci az setup
+eval "$(floci az env -o text)"
+
+- \`floci az setup\` registers an isolated az cloud (config under \`~/.floci/az/{container}/\`, your \`~/.azure\` untouched), fetches the emulator CA, and logs in as a service principal. Subscription: \`00000000-0000-0000-0000-000000000001\`; pick any RG, e.g. \`rg-floci-lab\`
+- The eval exports \`AZURE_STORAGE_CONNECTION_STRING\` (data plane: storage SDKs and \`az storage ...\` just work), plus after setup \`AZURE_CONFIG_DIR\` and \`REQUESTS_CA_BUNDLE\` — current shell only
+- **Leak warning**: control-plane commands (\`az group\`, \`az resource\`, ARM) without the eval use your real config and real cloud. Check \`az cloud show --query name\` — it must be the Floci cloud, not \`AzureCloud\`
+
+This instance runs without TLS, so \`floci az setup\` first needs \`floci az restart\` (enables TLS), then setup again. After the container is recreated its certificate changes — re-run setup when \`floci az env\` warns.`
+      },
+      {
+        id: 'real-functions',
+        title: 'Functions for real',
+        icon: 'rocket',
+        summary: 'deploy.sh: publish → zip publish root → admin PUT apps/functions → invoke URL.',
+        body: `The real deploy path is \`deploy.sh\` in the workspace root — \`./deploy.sh {app} {function} [project-dir]\`. It mirrors the lab contract against \`http://localhost:4577\`:
+
+- \`dotnet publish ... -o publish\`, then zip **from inside \`publish/\`** so \`.azurefunctions/\` is at the ZIP root (the script verifies this)
+- \`PUT /{account}-functions/admin/apps/{app}\` — creates/updates the app: runtime \`dotnet-isolated\`, stack \`DOTNET-ISOLATED|10.0\`, and environment \`AzureWebJobsScriptRoot=/home/site/wwwroot/{function}\` (the per-function nesting quirk — without it the host starts empty)
+- \`PUT /{account}-functions/admin/apps/{app}/functions/{function}\` — uploads the zip (base64 in JSON)
+- Invoke: \`GET /{account}-functions/api/{app}/{function}?name=Deploy\`
+
+Redeploy after the container is recreated: the app is gone, so the invoke URL returns 404 until \`deploy.sh\` runs again. In the Floci UI (:4500), the Serverless panel invokes a deployed function with a JSON payload.`
+      },
+      {
+        id: 'real-storage',
+        title: 'Blob + Table + Queue storage (real)',
+        icon: 'package',
+        summary: 'az storage against :4577 via the env connection string; SAS checks the real key.',
+        body: `All three storage data planes run in-process on :4577, routed by account prefix: Blob \`/{account}/\`, Table \`/{account}-table/\`, Queue \`/{account}-queue/\`. After \`eval "$(floci az env -o text)"\`, plain \`az storage\` commands target the emulator:
+
+az storage container create --name uploads
+az storage blob upload --container-name uploads --name hello.txt --data "hello"
+az storage container list
+az storage table list
+az storage queue list
+
+- The connection string points at \`localhost.floci.io:4577\`; SharedKey signatures are not checked, so SDKs work with any well-formed string
+- **SAS caveat**: blob SAS tokens *are* checked against the emulator's real account key — take the key from the floci-az blob docs, not from the exported string, when you need SAS
+- ADLS Gen2 (hierarchical namespace) is included for blob
+
+Recreating the container without persistence loses this state — the real-world difference from the sim, which resets on API restart either way.`
+      },
+      {
+        id: 'real-cosmos',
+        title: 'Cosmos DB (real)',
+        icon: 'cube',
+        summary: 'SQL API in-process under /{account}-cosmos/; account creation via az cosmosdb (control).',
+        body: `Cosmos DB SQL API runs in-process. Data-plane REST lives under \`/{account}-cosmos/\` — \`GET /{account}-cosmos/dbs\` returns the databases list (a no-auth probe returned 200 with an empty list). Create the account and resource group through the control plane:
+
+az group create -n rg-floci-lab -l westus
+az cosmosdb create -n cosmos-floci-lab -g rg-floci-lab
+
+- **Control vs data**: \`az cosmosdb ...\` (ARM, after \`floci az setup\`) manages the account; databases, containers and documents go through the \`/{account}-cosmos/\` data plane. The endpoint answered without a token in probing, so emulator auth is lenient — do not copy real-Azure auth assumptions into SDK code
+- SQL API runs in-process here; the other Cosmos APIs run as real containers
+- The Floci UI (:4500) has a Cosmos card for browsing accounts`
+      },
+      {
+        id: 'real-key-vault',
+        title: 'Key Vault (real)',
+        icon: 'lock',
+        summary: 'ARM vaults + /{account}-keyvault/ data plane; manage via az/ARM — no UI sidebar entry seen.',
+        body: `Vaults are ARM resources (\`Microsoft.KeyVault/vaults\`); the data plane lives under \`/{account}-keyvault/\`. A raw unauthenticated probe returns a \`401\` Bearer challenge, so after \`floci az setup\` the practical path is \`az keyvault\`:
+
+az keyvault secret set --vault-name probe-vault-1 --name api-key --value "s3cr3t"
+az keyvault secret show --vault-name probe-vault-1 --name api-key
+
+- ARM list verified live: \`GET /subscriptions/00000000-0000-0000-0000-000000000001/providers/Microsoft.KeyVault/vaults\` returns vaults with \`vaultUri\` like \`https://{vault}.vault.azure.net/\`
+- No Key Vault entry was visible in this instance's Floci UI sidebar — manage vaults and secrets via \`az\`/ARM (a Key Vault panel ships in the UI bundle, so check again after UI updates)`
+      },
+      {
+        id: 'real-relational',
+        title: 'Relational engines: Postgres/MySQL/SQL (real containers)',
+        icon: 'layers',
+        summary: 'One container per server via ARM; dynamic ports; docker exec query path.',
+        body: `Each server is a real Docker container the emulator spawns (the Docker socket must be mounted). Create via ARM after setup — \`Microsoft.DBforPostgreSQL/flexibleServers\`, \`Microsoft.DBforMySQL/flexibleServers\`, \`Microsoft.Sql/servers\` — then query the container:
+
+- One container per server: \`floci-az-pg-{server}\`, \`floci-az-mysql-{server}\` (verified live with \`postgres:17-alpine\` / \`mysql:8.0\`). Host ports are dynamic — this instance mapped 32768/32769 — so never hard-code 5432/3306; read \`localPort\` from the ARM response or \`docker ps\`
+- Postgres has a \`/connect\` convenience: \`GET .../flexibleServers/{server}/connect\` returns ready-made \`psql\`, JDBC, URI and .NET connection strings (verified live)
+- Query without a local client: \`docker exec floci-az-pg-{server} psql -U {admin} -d postgres -c "SELECT 1"\` (verified live)
+- SQL Server needs its EULA accepted in the ARM create before the container will start
+- If a create looks inert, check the \`FLOCI_AZ_SERVICES_*_MOCKED\` envs and container logs first — mocked mode runs no engine
+- Floci UI (:4500): the Database section's **Create database server** flow, with a data-plane query editor for Postgres/SQL`
+      },
+      {
+        id: 'real-redis',
+        title: 'Redis (real)',
+        icon: 'key',
+        summary: 'ARM Microsoft.Cache/Redis → Valkey container on a mapped port; AUTH required.',
+        body: `Redis is a real container per cache (Valkey image here), started by the emulator when you create an ARM \`Microsoft.Cache/redis\` resource after \`floci az setup\`:
+
+az redis create -n redis-floci-lab -g rg-floci-lab -l westus --sku Basic --vm-size c0
+
+- Container name \`floci-az-redis-{id}\`; the host port comes from a range rooted at \`FLOCI_AZ_SERVICES_REDIS_BASE_PORT\` — read the mapped port from \`docker ps\`, do not assume 6379
+- The container requires AUTH (verified: bare \`redis-cli PING\` returns \`NOAUTH\`) — use the cache key with \`redis-cli -a {key}\`, \`docker exec\`, or your SDK against the mapped host port
+- Mocked mode exists for this service too — check the \`FLOCI_AZ_SERVICES_REDIS_*\` envs if no container appears
+- Floci UI (:4500): the **Azure Cache for Redis** card`
+      },
+      {
+        id: 'real-brokers',
+        title: 'Service Bus + Event Hubs (real brokers)',
+        icon: 'swap',
+        summary: 'Mocked by default — exact envs to run real AMQP sidecars, Atom management, peek-lock.',
+        body: `Warning: both brokers are **mocked by default** — management calls answer but no real AMQP traffic flows, and the sidecars are off in this instance (no service envs set on the \`floci-az\` container). To run real Artemis-backed brokers, recreate the container with:
+
+FLOCI_AZ_SERVICES_SERVICE_BUS_MOCKED=false
+FLOCI_AZ_SERVICES_SERVICE_BUS_START_ON_BOOT=true
+
+- AMQP binds its own host ports (5673/5674) via sidecars — it does not go through :4577. Event Hubs equivalents: \`FLOCI_AZ_SERVICES_EVENT_HUB_MOCKED=false\` and \`..._START_ON_BOOT=true\`
+- Connect Service Bus with \`Endpoint=sb://localhost:5673;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=devkey;UseDevelopmentEmulator=true\`
+- Management: Atom under \`/{account}-servicebus/\` plus ARM \`Microsoft.ServiceBus/namespaces\` (ARM list verified live, currently empty)
+- Broker features to exercise: peek-lock receive, sessions, topic subscriptions and rules, dead-lettering
+- After recreating the container (or enabling a broker) its certificate changes: re-run \`floci az setup\` before any control-plane \`az\` command`
+      }
+    ]
   }
 ];

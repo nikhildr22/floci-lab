@@ -31,6 +31,12 @@ Legend: `TODO` · `WIP` · `REVIEW` · `DONE`
 | 21 | SQL + Redis Resources UI sections | subagent: ui4 | **DONE** | `resource-explorer`, `api.service.ts`, `lab-store.service.ts` |
 | 22 | Azure SQL + Redis lessons (2) + reference cards | subagent: content4 | **DONE** | `src/app/data/lessons.ts` (15 lessons, 84 steps), `reference.ts` (22 cards) |
 | 23 | Integrate round 4: tests, validator, build, browser check, push | lead | **DONE** | validator PASS 84/84; SQL/Redis browser check pass |
+| 24 | Real-mode backend core: bridge infra + Blob/Table/KV/Cosmos/Functions vs :4577 | subagent: real1 | **WIP** | SPEC §10.2 subset |
+| 25 | Real-mode engines+messaging: Postgres/MySQL/SQL/Redis/SB/EH vs :4577 | subagent: real2 | **WIP** | SPEC §10.2 subset; probe-first |
+| 26 | Real-mode UI: SIM/REAL toggle + real panels + Floci UI links | subagent: realui | **WIP** | `workspace-ui`, `workspace`, `shared/real-explorer` |
+| 27 | Reference: "Real floci-az" section (verified commands) | subagent: realcontent | **WIP** | `src/app/data/reference.ts` |
+| 28 | Enable real sidecars (container recreate w/ envs) + re-setup | lead | **TODO** | after real1/real2 report exact envs |
+| 29 | Integrate round 5: tests, validator, builds, real-mode browser check, push | lead | **TODO** | |
 
 ## Definition of done
 
@@ -67,6 +73,10 @@ Legend: `TODO` · `WIP` · `REVIEW` · `DONE`
 | `dotnet test` (round 4) | **90 passed, 0 failed** (+18 SQL/Redis) |
 | `npm run validate:content` (round 4) | **PASS** — 15 lessons, 84/84 steps, 22 reference cards |
 | Browser check (CDP, round 4) | 15 lessons; Azure SQL card (appdb/employees/Ada row after select); Redis card (session:42, counter:visits); no console errors |
+| `dotnet test` (round 5) | **115 passed, 0 failed** |
+| Real-mode live smokes (:4577) | Blob CRUD ✓ · Functions deploy+invoke ✓ (`Hello, Deploy!`) · Cosmos CRUD+query ✓ · KV vault+secret ✓ · Postgres create/query/connect ✓ · MySQL ✓ · Redis SET/INCR ✓ · SB send/peek/receive/abandon/receive/complete ✓ (deliveryCount 1→2) · EH send/read ✓ · SQL managed create + SA query ✓ (`1\|Ada`) |
+| Browser check (CDP, round 5) | REAL toggle → real explorer renders; status reachable v0.18.0; real blob containers listed; no console errors |
+| Floci UI (:4500) after recreate | container restored (host network, localhost:4577 reachable); Settings→Azure; Connected; 22/44 services |
 
 ## Subagent ledger
 

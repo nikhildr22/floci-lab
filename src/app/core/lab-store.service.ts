@@ -1,5 +1,11 @@
 import { Injectable, inject, signal } from '@angular/core';
-import { ApiService, KvSecretShowResponse, SqlExecResponse, TriggerFireResponse } from './api.service';
+import {
+  ApiService,
+  KvSecretShowResponse,
+  RealDbServerInput,
+  SqlExecResponse,
+  TriggerFireResponse,
+} from './api.service';
 import { ToastService } from './toast.service';
 import {
   AppDraft,
@@ -908,6 +914,450 @@ export class LabStore {
       this.fail('Check', err);
       return null;
     }
+  }
+
+  /* ---------------------------------------------------------- REAL mode */
+  // Wrappers around ApiService's /api/real/* bridge methods. Real resources
+  // are NOT mirrored into the LabState signal (the emulator is the source of
+  // truth — SPEC §10); each wrapper returns the bridge payload for the
+  // caller to render, logs a `REAL …` line to the terminal, and lets
+  // failures propagate (logged + toasted by withBusyValue) so callers can
+  // show the server's message verbatim inline (e.g. a 503 naming the env
+  // var needed to enable a sidecar).
+
+  private async realCall<T>(
+    context: string,
+    fn: () => Promise<T>,
+    log?: (value: T) => string,
+  ): Promise<T> {
+    return this.withBusyValue(async () => {
+      const value = await fn();
+      const text = log?.(value);
+      if (text) this.log('info', `REAL ${text}`);
+      return value;
+    }, `REAL ${context}`);
+  }
+
+  /* blob */
+  async realBlobContainers() {
+    return this.realCall('List blob containers', () => this.api.realBlobContainers(), (r) =>
+      `Blob containers: ${r.containers?.length ?? 0}.`,
+    );
+  }
+
+  async realCreateContainer(name: string) {
+    return this.realCall('Create blob container', () => this.api.realCreateContainer(name), () =>
+      this.toastLine(`Created blob container '${name}'.`),
+    );
+  }
+
+  async realUploadBlob(container: string, name: string, content: string) {
+    return this.realCall('Upload blob', () => this.api.realUploadBlob(container, name, content), () =>
+      `Uploaded blob '${name}' to container '${container}'.`,
+    );
+  }
+
+  async realListBlobs(container: string) {
+    return this.realCall('List blobs', () => this.api.realListBlobs(container), (r) =>
+      `Container '${container}': ${r.blobs?.length ?? 0} blob(s).`,
+    );
+  }
+
+  async realReadBlob(container: string, blob: string) {
+    return this.realCall('Read blob', () => this.api.realReadBlob(container, blob), () =>
+      `Read blob '${blob}' from container '${container}'.`,
+    );
+  }
+
+  async realDeleteBlob(container: string, blob: string) {
+    return this.realCall('Delete blob', () => this.api.realDeleteBlob(container, blob), () =>
+      `Deleted blob '${blob}' from container '${container}'.`,
+    );
+  }
+
+  async realDeleteContainer(container: string) {
+    return this.realCall('Delete blob container', () => this.api.realDeleteContainer(container), () =>
+      `Deleted blob container '${container}'.`,
+    );
+  }
+
+  /* table */
+  async realListTables() {
+    return this.realCall('List tables', () => this.api.realListTables(), (r) =>
+      `Tables: ${r.tables?.length ?? 0}.`,
+    );
+  }
+
+  async realCreateTable(name: string) {
+    return this.realCall('Create table', () => this.api.realCreateTable(name), () =>
+      this.toastLine(`Created table '${name}'.`),
+    );
+  }
+
+  async realUpsertTableEntity(
+    table: string,
+    partitionKey: string,
+    rowKey: string,
+    properties: Record<string, unknown>,
+  ) {
+    return this.realCall(
+      'Upsert table entity',
+      () => this.api.realUpsertTableEntity(table, partitionKey, rowKey, properties),
+      () => `Upserted entity (pk ${partitionKey}, rk ${rowKey}) in table '${table}'.`,
+    );
+  }
+
+  async realListTableEntities(table: string, pk?: string) {
+    return this.realCall('List table entities', () => this.api.realListTableEntities(table, pk), (r) =>
+      `Table '${table}': ${r.entities?.length ?? 0} entit${r.entities?.length === 1 ? 'y' : 'ies'}.`,
+    );
+  }
+
+  async realDeleteTableEntity(table: string, pk: string, rowKey: string) {
+    return this.realCall('Delete table entity', () => this.api.realDeleteTableEntity(table, pk, rowKey), () =>
+      `Deleted entity (pk ${pk}, rk ${rowKey}) from table '${table}'.`,
+    );
+  }
+
+  /* key vault */
+  async realListKvVaults() {
+    return this.realCall('List key vaults', () => this.api.realListKvVaults(), (r) =>
+      `Key vaults: ${r.vaults?.length ?? 0}.`,
+    );
+  }
+
+  /* Short alias mirroring the list-containers naming. */
+  async realKvVaults() {
+    return this.realListKvVaults();
+  }
+
+  async realCreateKvVault(name: string) {
+    return this.realCall('Create key vault', () => this.api.realCreateKvVault(name), () =>
+      this.toastLine(`Created key vault '${name}'.`),
+    );
+  }
+
+  async realSetKvSecret(vault: string, secret: string, value: string) {
+    return this.realCall('Set vault secret', () => this.api.realSetKvSecret(vault, secret, value), () =>
+      `Set secret '${secret}' in vault '${vault}'.`,
+    );
+  }
+
+  async realShowKvSecret(vault: string, secret: string) {
+    return this.realCall('Show vault secret', () => this.api.realGetKvSecret(vault, secret), () =>
+      `Showed secret '${secret}' in vault '${vault}'.`,
+    );
+  }
+
+  async realGetKvSecret(vault: string, secret: string) {
+    return this.realShowKvSecret(vault, secret);
+  }
+
+  async realListKvSecrets(vault: string) {
+    return this.realCall('List vault secrets', () => this.api.realListKvSecrets(vault), (r) =>
+      `Vault '${vault}': ${r.secrets?.length ?? 0} secret(s).`,
+    );
+  }
+
+  /* cosmos */
+  async realListCosmosDbs() {
+    return this.realCall('List Cosmos databases', () => this.api.realListCosmosDbs(), (r) =>
+      `Cosmos databases: ${r.databases?.length ?? 0}.`,
+    );
+  }
+
+  async realCreateCosmosDb(id: string) {
+    return this.realCall('Create Cosmos database', () => this.api.realCreateCosmosDb(id), () =>
+      this.toastLine(`Created Cosmos database '${id}'.`),
+    );
+  }
+
+  async realListCosmosContainers(db: string) {
+    return this.realCall('List Cosmos containers', () => this.api.realListCosmosContainers(db), (r) =>
+      `Cosmos database '${db}': ${r.containers?.length ?? 0} container(s).`,
+    );
+  }
+
+  async realCreateCosmosContainer(db: string, id: string, partitionKeyPath?: string) {
+    return this.realCall(
+      'Create Cosmos container',
+      () => this.api.realCreateCosmosContainer(db, id, partitionKeyPath),
+      () => `Created Cosmos container '${id}' in database '${db}'.`,
+    );
+  }
+
+  async realCreateCosmosItem(
+    db: string,
+    container: string,
+    id: string,
+    partitionKey: string,
+    body: string,
+    upsert?: boolean,
+  ) {
+    return this.realCall(
+      'Create Cosmos item',
+      () => this.api.realCreateCosmosItem(db, container, id, partitionKey, body, upsert),
+      () => `${upsert ? 'Upserted' : 'Created'} Cosmos item '${id}' (pk ${partitionKey}) in '${db}/${container}'.`,
+    );
+  }
+
+  async realGetCosmosItem(db: string, container: string, id: string, pk: string) {
+    return this.realCall('Read Cosmos item', () => this.api.realGetCosmosItem(db, container, id, pk), () =>
+      `Read Cosmos item '${id}' (pk ${pk}) from '${db}/${container}'.`,
+    );
+  }
+
+  async realDeleteCosmosItem(db: string, container: string, id: string, pk: string) {
+    return this.realCall('Delete Cosmos item', () => this.api.realDeleteCosmosItem(db, container, id, pk), () =>
+      `Deleted Cosmos item '${id}' (pk ${pk}) from '${db}/${container}'.`,
+    );
+  }
+
+  async realQueryCosmosItems(db: string, container: string, sql?: string) {
+    return this.realCall('Query Cosmos items', () => this.api.realQueryCosmosItems(db, container, sql), (r) =>
+      `Queried '${db}/${container}': ${r.count ?? r.items?.length ?? 0} item(s).`,
+    );
+  }
+
+  /* functions */
+  async realDeployFunction(appName: string): Promise<string[]> {
+    return this.withBusyValue(async () => {
+      const res = await this.api.realDeployFunction(appName);
+      for (const step of res.steps ?? []) this.log('info', `REAL Deploy: ${step}`);
+      if (res.invoked) {
+        const ok = res.invoked.status >= 200 && res.invoked.status < 300;
+        this.log(ok ? 'success' : 'warn', `REAL Invoke after deploy: HTTP ${res.invoked.status} — ${res.invoked.body}`);
+      }
+      this.log('success', `REAL Deployed function app '${appName}'.`);
+      this.toast.show(`Function app '${appName}' deployed (REAL).`, 'good');
+      return res.steps ?? [];
+    }, 'REAL Deploy function');
+  }
+
+  async realInvokeFunction(app: string, fn: string, name?: string) {
+    return this.realCall('Invoke function', () => this.api.realInvokeFunction(app, fn, name), (r) =>
+      `Invoke ${app}/${fn}: HTTP ${r.status} — ${r.body}`,
+    );
+  }
+
+  /* postgres */
+  async realCreatePostgresServer(input: RealDbServerInput) {
+    return this.realCall('Create PostgreSQL server', () => this.api.realCreatePostgresServer(input), () =>
+      this.toastLine(`Created PostgreSQL server '${input.name}'.`),
+    );
+  }
+
+  async realListPostgresServers() {
+    return this.realCall('List PostgreSQL servers', () => this.api.realListPostgresServers(), (r) =>
+      `PostgreSQL servers: ${r.servers?.length ?? 0}.`,
+    );
+  }
+
+  async realPostgresConnect(name: string) {
+    return this.realCall('PostgreSQL connect info', () => this.api.realPostgresConnect(name), () =>
+      `PostgreSQL connect info for '${name}'.`,
+    );
+  }
+
+  async realPostgresQuery(name: string, sql: string, database?: string) {
+    return this.realCall('Query PostgreSQL', () => this.api.realPostgresQuery(name, sql, database), () =>
+      `PostgreSQL '${name}': ${sql.trim()}`,
+    );
+  }
+
+  /* mysql */
+  async realCreateMysqlServer(input: RealDbServerInput) {
+    return this.realCall('Create MySQL server', () => this.api.realCreateMysqlServer(input), () =>
+      this.toastLine(`Created MySQL server '${input.name}'.`),
+    );
+  }
+
+  async realListMysqlServers() {
+    return this.realCall('List MySQL servers', () => this.api.realListMysqlServers(), (r) =>
+      `MySQL servers: ${r.servers?.length ?? 0}.`,
+    );
+  }
+
+  async realMysqlConnect(name: string) {
+    return this.realCall('MySQL connect info', () => this.api.realMysqlConnect(name), () =>
+      `MySQL connect info for '${name}'.`,
+    );
+  }
+
+  async realMysqlQuery(name: string, sql: string, database?: string) {
+    return this.realCall('Query MySQL', () => this.api.realMysqlQuery(name, sql, database), () =>
+      `MySQL '${name}': ${sql.trim()}`,
+    );
+  }
+
+  /* azure sql */
+  async realCreateSqlServer(input: RealDbServerInput) {
+    return this.realCall('Create SQL server', () => this.api.realCreateSqlServer(input), () =>
+      this.toastLine(`Created SQL server '${input.name}'.`),
+    );
+  }
+
+  async realListSqlServers() {
+    return this.realCall('List SQL servers', () => this.api.realListSqlServers(), (r) =>
+      `SQL servers: ${r.servers?.length ?? 0}.`,
+    );
+  }
+
+  async realCreateSqlDatabase(server: string, name: string) {
+    return this.realCall('Create SQL database', () => this.api.realCreateSqlDatabase(server, name), () =>
+      `Created database '${name}' on SQL server '${server}'.`,
+    );
+  }
+
+  async realSqlQuery(server: string, sql: string, database: string) {
+    return this.realCall('Query SQL', () => this.api.realSqlQuery(server, sql, database), () =>
+      `SQL '${server}' (${database}): ${sql.trim()}`,
+    );
+  }
+
+  /* redis */
+  async realCreateRedisCache(name: string) {
+    return this.realCall('Create Redis cache', () => this.api.realCreateRedisCache(name), () =>
+      this.toastLine(`Created Redis cache '${name}'.`),
+    );
+  }
+
+  async realListRedisCaches() {
+    return this.realCall('List Redis caches', () => this.api.realListRedisCaches(), (r) =>
+      `Redis caches: ${r.caches?.length ?? 0}.`,
+    );
+  }
+
+  async realRedisExec(cache: string, command: string) {
+    return this.realCall('Redis command', () => this.api.realRedisExec(cache, command), (r) =>
+      `Redis '${cache}': ${command.trim()} → ${r.result}`,
+    );
+  }
+
+  /* service bus */
+  async realListSbQueues() {
+    return this.realCall('List SB queues', () => this.api.realListSbQueues(), (r) =>
+      `Service Bus queues: ${r.queues?.length ?? 0}.`,
+    );
+  }
+
+  async realCreateSbQueue(name: string) {
+    return this.realCall('Create SB queue', () => this.api.realCreateSbQueue(name), () =>
+      this.toastLine(`Created Service Bus queue '${name}'.`),
+    );
+  }
+
+  async realSbSendQueue(queue: string, body: string) {
+    return this.realCall('Send to SB queue', () => this.api.realSbSendQueue(queue, body), () =>
+      `Sent message to queue '${queue}': ${body}`,
+    );
+  }
+
+  async realSbPeekQueue(queue: string, max?: number) {
+    return this.realCall('Peek SB queue', () => this.api.realSbPeekQueue(queue, max), (r) =>
+      `Peeked queue '${queue}': ${r.messages?.length ?? 0} message(s).`,
+    );
+  }
+
+  async realSbReceiveQueue(queue: string) {
+    return this.realCall('Receive from SB queue', () => this.api.realSbReceiveQueue(queue), (r) =>
+      r && !('message' in r) && (r as { body?: string }).body !== undefined
+        ? `Received message from queue '${queue}': ${(r as { body?: string }).body}`
+        : `Received from queue '${queue}' (see panel for the lock token).`,
+    );
+  }
+
+  async realSbCompleteQueue(queue: string, lockToken: string) {
+    return this.realCall('Complete SB queue message', () => this.api.realSbCompleteQueue(queue, lockToken), () =>
+      `Completed message on queue '${queue}' (lock ${lockToken}).`,
+    );
+  }
+
+  async realSbAbandonQueue(queue: string, lockToken: string) {
+    return this.realCall('Abandon SB queue message', () => this.api.realSbAbandonQueue(queue, lockToken), () =>
+      `Abandoned message on queue '${queue}' (lock ${lockToken}).`,
+    );
+  }
+
+  async realListSbTopics() {
+    return this.realCall('List SB topics', () => this.api.realListSbTopics(), (r) =>
+      `Service Bus topics: ${r.topics?.length ?? 0}.`,
+    );
+  }
+
+  async realCreateSbTopic(name: string) {
+    return this.realCall('Create SB topic', () => this.api.realCreateSbTopic(name), () =>
+      this.toastLine(`Created Service Bus topic '${name}'.`),
+    );
+  }
+
+  async realSbSendTopic(topic: string, body: string) {
+    return this.realCall('Send to SB topic', () => this.api.realSbSendTopic(topic, body), () =>
+      `Sent message to topic '${topic}': ${body}`,
+    );
+  }
+
+  async realSbPeekSubscription(topic: string, subscription: string, max?: number) {
+    return this.realCall(
+      'Peek SB subscription',
+      () => this.api.realSbPeekSubscription(topic, subscription, max),
+      (r) => `Peeked '${topic}/${subscription}': ${r.messages?.length ?? 0} message(s).`,
+    );
+  }
+
+  async realSbReceiveSubscription(topic: string, subscription: string) {
+    return this.realCall(
+      'Receive from SB subscription',
+      () => this.api.realSbReceiveSubscription(topic, subscription),
+      () => `Received from '${topic}/${subscription}' (see panel for the lock token).`,
+    );
+  }
+
+  async realSbCompleteSubscription(topic: string, subscription: string, lockToken: string) {
+    return this.realCall(
+      'Complete SB subscription message',
+      () => this.api.realSbCompleteSubscription(topic, subscription, lockToken),
+      () => `Completed message on '${topic}/${subscription}' (lock ${lockToken}).`,
+    );
+  }
+
+  async realSbAbandonSubscription(topic: string, subscription: string, lockToken: string) {
+    return this.realCall(
+      'Abandon SB subscription message',
+      () => this.api.realSbAbandonSubscription(topic, subscription, lockToken),
+      () => `Abandoned message on '${topic}/${subscription}' (lock ${lockToken}).`,
+    );
+  }
+
+  /* event hubs */
+  async realListEhHubs() {
+    return this.realCall('List event hubs', () => this.api.realListEhHubs(), (r) =>
+      `Event hubs: ${r.hubs?.length ?? 0}.`,
+    );
+  }
+
+  async realCreateEhHub(name: string) {
+    return this.realCall('Create event hub', () => this.api.realCreateEhHub(name), () =>
+      this.toastLine(`Created event hub '${name}'.`),
+    );
+  }
+
+  async realEhSend(hub: string, body: string, partitionKey?: string) {
+    return this.realCall('Send event', () => this.api.realEhSend(hub, body, partitionKey), () =>
+      `Sent event to hub '${hub}': ${body}`,
+    );
+  }
+
+  async realEhRead(hub: string, count?: number) {
+    return this.realCall('Read events', () => this.api.realEhRead(hub, count), (r) =>
+      `Read ${r.events?.length ?? 0} event(s) from hub '${hub}'.`,
+    );
+  }
+
+  /** Toast a creation success and return the same line for the REAL log. */
+  private toastLine(text: string): string {
+    this.toast.show(text, 'good');
+    return text;
   }
 
   /* ------------------------------------------------------------------- cli */

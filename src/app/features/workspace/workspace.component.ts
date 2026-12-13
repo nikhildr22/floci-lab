@@ -5,6 +5,7 @@ import { CliConsoleComponent } from '../../shared/cli-console/cli-console.compon
 import { IconComponent } from '../../shared/icon/icon.component';
 import { PipelineGraphComponent } from '../../shared/pipeline-graph/pipeline-graph.component';
 import { RequestConsoleComponent } from '../../shared/request-console/request-console.component';
+import { RealExplorerComponent } from '../../shared/real-explorer/real-explorer.component';
 import { ResourceExplorerComponent } from '../../shared/resource-explorer/resource-explorer.component';
 import { TerminalComponent } from '../../shared/terminal/terminal.component';
 import { YamlEditorComponent } from '../../shared/yaml-editor/yaml-editor.component';
@@ -25,13 +26,47 @@ interface DockDef {
     RequestConsoleComponent,
     CliConsoleComponent,
     TerminalComponent,
+    RealExplorerComponent,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="workspace">
       <div class="head-strip">
         <span class="section-label">Workspace</span>
-        @if (store.state(); as state) {
+        <div class="seg" role="group" aria-label="Workspace mode">
+          <button
+            type="button"
+            class="seg-btn"
+            [class.is-active]="!ui.realMode()"
+            [attr.aria-pressed]="(!ui.realMode()) + ''"
+            (click)="ui.setRealMode(false)"
+          >
+            SIMULATOR
+          </button>
+          <button
+            type="button"
+            class="seg-btn"
+            [class.is-active]="ui.realMode()"
+            [attr.aria-pressed]="ui.realMode() + ''"
+            (click)="ui.setRealMode(true)"
+          >
+            REAL
+          </button>
+        </div>
+        @if (ui.realMode()) {
+          <span class="badge accent mono" title="Real floci-az emulator via the /api/real bridge on :5080">
+            <app-icon name="cloud" /> REAL · floci-az :4577
+          </span>
+          <a
+            class="btn ghost small floci-link"
+            href="http://localhost:4500"
+            target="_blank"
+            rel="noopener"
+            title="Open the standard Floci UI dashboard"
+          >
+            Open Floci UI :4500 ↗
+          </a>
+        } @else if (store.state(); as state) {
           <span class="badge accent mono" [title]="state.endpoint">
             <app-icon name="cloud" /> {{ state.account }} · {{ state.region }}
           </span>
@@ -42,17 +77,22 @@ interface DockDef {
           <span class="badge mono">connecting…</span>
         }
         <span class="spacer"></span>
-        <button
-          class="btn ghost small"
-          type="button"
-          title="Reset the lab environment to its base state"
-          [disabled]="store.busy() || store.running()"
-          (click)="resetLab()"
-        >
-          <app-icon name="refresh" /> Reset lab
-        </button>
+        @if (!ui.realMode()) {
+          <button
+            class="btn ghost small"
+            type="button"
+            title="Reset the lab environment to its base state"
+            [disabled]="store.busy() || store.running()"
+            (click)="resetLab()"
+          >
+            <app-icon name="refresh" /> Reset lab
+          </button>
+        }
       </div>
 
+      @if (ui.realMode()) {
+        <app-real-explorer />
+      } @else {
       <app-pipeline-graph />
 
       <section class="card dock" aria-label="Workspace dock">
@@ -87,6 +127,7 @@ interface DockDef {
           </div>
         </div>
       </section>
+      }
 
       <app-terminal />
     </div>
@@ -96,6 +137,7 @@ interface DockDef {
       :host { display: block; min-width: 0; }
       .workspace { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
       .head-strip { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; padding: 0 2px; }
+      .floci-link { text-decoration: none; }
       .dock { overflow: hidden; }
       .dock-tabs {
         display: flex; gap: 2px; flex-wrap: wrap;

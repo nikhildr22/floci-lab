@@ -775,4 +775,8 @@ app.MapPost("/api/cli", (CliRequest? request) =>
     return Results.Json(new { lines, exitCode, state = Dto() });
 });
 
+/* Real mode: bridge to the actual floci-az emulator on :4577 (SPEC §10). */
+RealBridge.MapRealCore(app);
+RealEngines.MapRealEngines(app);
+
 app.Run();

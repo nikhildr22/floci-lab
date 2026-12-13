@@ -595,3 +595,57 @@ Ops: `createSqlDb`, `createSqlTable{db,name,columns}`, `seedSqlRow{db,table,row}
 parents; columns inferred from row keys if table new), `createRedisCache`.
 Endpoints: `POST /api/sql/dbs {name}`, `POST /api/sql/dbs/{db}/exec {sql}`,
 `POST /api/redis/caches {name}`, `POST /api/redis/caches/{cache}/exec {command}`.
+
+---
+
+## 10. Real mode (bridge to the actual floci-az emulator)
+
+Everything above is the SIMULATOR (in-memory, :5080). Real mode talks to the actual
+floci-az container on `http://localhost:4577` (env `FLOCI_AZ_URL`, default that) and the
+Floci UI on `http://localhost:4500`. The emulator is the source of truth; Floci Lab keeps
+no shadow state for real resources.
+
+### 10.1 Access paths (verified against skill + docs)
+- **Data plane (Blob/Table/Queue)**: `AZURE_STORAGE_CONNECTION_STRING` from `floci az env -o text`
+  (parse at runtime; endpoints use `localhost.floci.io:4577`). Backend may shell to `az`
+  (installed) with that env, or sign REST calls.
+- **ARM/control plane**: plain HTTP on :4577 `/subscriptions/{00000000-0000-0000-0000-000000000001}/resourceGroups/{rg}/providers/Microsoft.{...}/...`
+  (PostgreSQL/MySQL/SQL/Redis/ServiceBus/EventHub namespaces verified to answer).
+- **Cosmos data plane**: `/{account}-cosmos/dbs` REST (auth to be probed; emulator master key).
+- **Key Vault data plane**: `/{account}-keyvault/` paths (auth to be probed; else `az keyvault`).
+- **Functions**: deploy protocol from `deploy.sh` (admin `PUT /{account}-functions/admin/apps/{app}`,
+  zip upload, invoke `GET /{account}-functions/api/{app}/{fn}`).
+- **Engines**: Postgres/MySQL/Redis/SQL servers become Docker containers; query via
+  `docker exec <container> psql/mysql/sqlcmd/redis-cli` discovered by name/port.
+- **SB/EH data plane**: AMQP sidecars (Artemis), default **mocked** — real brokers need envs
+  `FLOCI_AZ_SERVICES_SERVICE_BUS_MOCKED=false`, `..._START_ON_BOOT=true`, ports 5673/5674,
+  and EH equivalents; connection string `Endpoint=sb://localhost:5673;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=devkey;UseDevelopmentEmulator=true`.
+  When the sidecar is down, endpoints return HTTP 503 `{error}` naming the env to set — never fake success.
+
+### 10.2 Endpoints (all under /api/real, errors `{error}` + apt status)
+- `GET /status` → `{reachable, azCli, account, endpoint, uiUrl}`
+- Blob: `GET /blob/containers`, `POST /blob/containers {name}`, `POST /blob/containers/{c}/upload {name, content}`,
+  `GET /blob/containers/{c}/blobs`, `GET /blob/containers/{c}/blobs/{b}` → `{name, content}`, `DELETE` container/blob
+- Table: `GET /table/tables`, `POST /table/tables {name}`, `POST /table/tables/{t}/entities {partitionKey,rowKey,properties}`,
+  `GET /table/tables/{t}/entities?pk=`, `DELETE /table/tables/{t}/entities/{rk}?pk=`
+- KV: `GET /kv/vaults`, `POST /kv/vaults {name}`, `PUT /kv/vaults/{v}/secrets/{s} {value}`, `GET /kv/vaults/{v}/secrets/{s}`, `GET /kv/vaults/{v}/secrets`
+- Cosmos: `GET /cosmos/dbs`, `POST /cosmos/dbs {id}`, `GET /cosmos/dbs/{db}/containers`, `POST …/containers {id, partitionKeyPath?}`,
+  `POST …/items {id, partitionKey, body, upsert?}`, `GET …/items/{id}?pk=`, `DELETE …/items/{id}?pk=`, `POST …/items/query {sql?}` (default `SELECT * FROM c`)
+- Functions: `POST /functions/deploy {appName, projectDir?}` → `{steps: string[]}` (publish MyFunctionApp via
+  `dotnet publish`, zip from publish root, PUT admin app + function, mirroring deploy.sh);
+  `GET /functions/invoke/{app}/{fn}?name=` → passthrough `{status, body}`
+- Postgres: `POST /postgres/servers {name, adminUser, adminPassword, version?}`,
+  `GET /postgres/servers`, `GET /postgres/servers/{name}/connect`,
+  `POST /postgres/servers/{name}/query {sql, database?}` → `{columns, rows}` (docker exec psql -t -A -F '|' )
+- MySQL: same shape under `/mysql/…` (docker exec mysql batch)
+- SQL: `POST /sql/servers {name, adminUser, adminPassword}`, `GET /sql/servers`,
+  `POST /sql/servers/{name}/databases {name}`, `POST /sql/servers/{name}/query {sql, database}` (docker exec sqlcmd)
+- Redis: `POST /redis/caches {name}`, `GET /redis/caches`, `POST /redis/caches/{cache}/exec {command}` → `{result}` (docker exec redis-cli)
+- SB: `GET /sb/queues`, `POST /sb/queues {name}`, `POST /sb/queues/{q}/send {body}`,
+  `POST /sb/queues/{q}/receive` → peek-lock receive held server-side keyed by lockToken,
+  `POST /sb/queues/{q}/complete {lockToken}`, `POST /sb/queues/{q}/abandon {lockToken}`,
+  `POST /sb/queues/{q}/peek` → messages w/o locking; topics: `GET/POST /sb/topics`, `POST /sb/topics/{t}/messages {body}`,
+  subscriptions mirror queues under `/sb/topics/{t}/subscriptions/{s}/…`
+- EH: `GET /eh/hubs`, `POST /eh/hubs {name}`, `POST /eh/hubs/{h}/send {body, partitionKey?}`, `POST /eh/hubs/{h}/read {count?}` → events
+
+Timeouts: process/HTTP calls ≤30s (server creation ≤120s once, image pull excluded — surface progress via `{error}`/steps text).

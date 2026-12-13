@@ -104,6 +104,217 @@ export interface RedisExecResponse {
   state?: LabState;
 }
 
+/* ------------------------------------------------------------ REAL bridge */
+/* Payloads for /api/real/* (SPEC §10). Shapes are intentionally tolerant:
+   list items carry extra emulator fields we pass through via the index
+   signature, and server/queue/hub items are matched by `name` or `id`. */
+
+export interface RealStatus {
+  reachable: boolean;
+  account?: string;
+  endpoint?: string;
+  uiUrl?: string;
+  azCli?: string | boolean;
+  version?: string;
+  [key: string]: unknown;
+}
+
+export type RealMutationResponse = Record<string, unknown>;
+
+export interface RealNamedInfo {
+  name?: string;
+  id?: string;
+  [key: string]: unknown;
+}
+
+export interface RealBlobContainerInfo {
+  name: string;
+  lastModified?: string;
+  [key: string]: unknown;
+}
+
+export interface RealBlobContainersResponse {
+  containers: RealBlobContainerInfo[];
+}
+
+export interface RealBlobInfo {
+  name: string;
+  size?: number;
+  lastModified?: string;
+  [key: string]: unknown;
+}
+
+export interface RealBlobsResponse {
+  blobs: RealBlobInfo[];
+}
+
+export interface RealBlobContentResponse {
+  name: string;
+  content: string;
+  size?: number;
+  lastModified?: string;
+  [key: string]: unknown;
+}
+
+export interface RealTablesResponse {
+  tables: RealNamedInfo[];
+}
+
+export interface RealTableEntityInfo {
+  partitionKey: string;
+  rowKey: string;
+  properties: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
+export interface RealTableEntitiesResponse {
+  entities: RealTableEntityInfo[];
+}
+
+export interface RealKvVaultsResponse {
+  vaults: RealNamedInfo[];
+}
+
+export interface RealKvSecretsResponse {
+  secrets: RealNamedInfo[];
+}
+
+export interface RealKvSecretResponse {
+  name: string;
+  value: string;
+  [key: string]: unknown;
+}
+
+export interface RealCosmosDbInfo {
+  id: string;
+  name?: string;
+  [key: string]: unknown;
+}
+
+export interface RealCosmosDbsResponse {
+  databases: RealCosmosDbInfo[];
+}
+
+export interface RealCosmosContainerInfo {
+  id: string;
+  name?: string;
+  partitionKeyPath?: string;
+  [key: string]: unknown;
+}
+
+export interface RealCosmosContainersResponse {
+  containers: RealCosmosContainerInfo[];
+}
+
+export interface RealCosmosItemInfo {
+  id: string;
+  partitionKey?: string;
+  body?: unknown;
+  [key: string]: unknown;
+}
+
+export interface RealCosmosItemsResponse {
+  items: RealCosmosItemInfo[];
+  count: number;
+}
+
+export interface RealDeployResponse {
+  steps: string[];
+  invoked?: { status: number; body: string };
+}
+
+export interface RealInvokeResponse {
+  status: number;
+  body: string;
+  [key: string]: unknown;
+}
+
+export interface RealDbServerInput {
+  name: string;
+  adminUser: string;
+  adminPassword: string;
+  version?: string;
+}
+
+export interface RealServersResponse {
+  servers: RealNamedInfo[];
+}
+
+export interface RealConnectResponse {
+  host?: string;
+  port?: number | string;
+  uri?: string;
+  [key: string]: unknown;
+}
+
+export interface RealQueryResponse {
+  raw?: string;
+  columns?: string[];
+  rows?: unknown;
+  [key: string]: unknown;
+}
+
+export interface RealRedisCachesResponse {
+  caches: RealNamedInfo[];
+}
+
+export interface RealRedisExecResponse {
+  result: string;
+}
+
+export interface RealSbPeekMessage {
+  sequenceNumber?: number | string;
+  body: string;
+  enqueuedAt?: string;
+  deliveryCount?: number;
+  [key: string]: unknown;
+}
+
+export interface RealSbReceived {
+  lockToken?: string;
+  body?: string;
+  deliveryCount?: number;
+  enqueuedAt?: string;
+  sequenceNumber?: number | string;
+  [key: string]: unknown;
+}
+
+/** Receive returns the locked message directly, wrapped, or null when empty. */
+export type RealSbReceiveResponse = RealSbReceived | { message?: RealSbReceived | null } | null;
+
+export interface RealSbPeekResponse {
+  messages: RealSbPeekMessage[];
+}
+
+export interface RealSbQueuesResponse {
+  queues: RealNamedInfo[];
+}
+
+export interface RealSbTopicInfo extends RealNamedInfo {
+  subscriptions?: Array<RealNamedInfo | string>;
+}
+
+export interface RealSbTopicsResponse {
+  topics: RealSbTopicInfo[];
+}
+
+export interface RealEhHubsResponse {
+  hubs: RealNamedInfo[];
+}
+
+export interface RealEhEventInfo {
+  partitionId?: number | string;
+  offset?: number | string;
+  sequenceNumber?: number | string;
+  body: string;
+  enqueuedAt?: string;
+  [key: string]: unknown;
+}
+
+export interface RealEhEventsResponse {
+  events: RealEhEventInfo[];
+}
+
 /** Wire shape for SQL exec. The brief specifies a flat payload
  *  `{columns, rows, affected}`, while the in-flight backend wraps it as
  *  `{result: {columns, rows, affected}, state}` — `sqlExec` normalizes both
@@ -776,6 +987,593 @@ export class ApiService {
           `${ApiService.BASE}/redis/caches/${encodeURIComponent(cache)}/exec`,
           { command },
         ),
+      ),
+    );
+  }
+
+  /* ---------------------------------------------------------- REAL bridge */
+  // Talks to the /api/real/* bridge on :5080, which forwards to the real
+  // floci-az emulator on :4577. A 503 `{error}` (sidecar/env not enabled)
+  // surfaces verbatim through `request()` — that message is informative.
+
+  realStatus(): Promise<RealStatus> {
+    return this.request(firstValueFrom(this.http.get<RealStatus>(`${ApiService.BASE}/real/status`)));
+  }
+
+  /* blob */
+  realBlobContainers(): Promise<RealBlobContainersResponse> {
+    return this.request(
+      firstValueFrom(this.http.get<RealBlobContainersResponse>(`${ApiService.BASE}/real/blob/containers`)),
+    );
+  }
+
+  realCreateContainer(name: string): Promise<RealMutationResponse> {
+    return this.request(
+      firstValueFrom(this.http.post<RealMutationResponse>(`${ApiService.BASE}/real/blob/containers`, { name })),
+    );
+  }
+
+  realUploadBlob(container: string, name: string, content: string): Promise<RealMutationResponse> {
+    return this.request(
+      firstValueFrom(
+        this.http.post<RealMutationResponse>(
+          `${ApiService.BASE}/real/blob/containers/${encodeURIComponent(container)}/upload`,
+          { name, content },
+        ),
+      ),
+    );
+  }
+
+  realListBlobs(container: string): Promise<RealBlobsResponse> {
+    return this.request(
+      firstValueFrom(
+        this.http.get<RealBlobsResponse>(
+          `${ApiService.BASE}/real/blob/containers/${encodeURIComponent(container)}/blobs`,
+        ),
+      ),
+    );
+  }
+
+  realReadBlob(container: string, blob: string): Promise<RealBlobContentResponse> {
+    return this.request(
+      firstValueFrom(
+        this.http.get<RealBlobContentResponse>(
+          `${ApiService.BASE}/real/blob/containers/${encodeURIComponent(container)}/blobs/${encodeURIComponent(blob)}`,
+        ),
+      ),
+    );
+  }
+
+  realDeleteBlob(container: string, blob: string): Promise<RealMutationResponse> {
+    return this.request(
+      firstValueFrom(
+        this.http.delete<RealMutationResponse>(
+          `${ApiService.BASE}/real/blob/containers/${encodeURIComponent(container)}/blobs/${encodeURIComponent(blob)}`,
+        ),
+      ),
+    );
+  }
+
+  realDeleteContainer(container: string): Promise<RealMutationResponse> {
+    return this.request(
+      firstValueFrom(
+        this.http.delete<RealMutationResponse>(
+          `${ApiService.BASE}/real/blob/containers/${encodeURIComponent(container)}`,
+        ),
+      ),
+    );
+  }
+
+  /* table */
+  realListTables(): Promise<RealTablesResponse> {
+    return this.request(
+      firstValueFrom(this.http.get<RealTablesResponse>(`${ApiService.BASE}/real/table/tables`)),
+    );
+  }
+
+  realCreateTable(name: string): Promise<RealMutationResponse> {
+    return this.request(
+      firstValueFrom(this.http.post<RealMutationResponse>(`${ApiService.BASE}/real/table/tables`, { name })),
+    );
+  }
+
+  realUpsertTableEntity(
+    table: string,
+    partitionKey: string,
+    rowKey: string,
+    properties: Record<string, unknown>,
+  ): Promise<RealMutationResponse> {
+    return this.request(
+      firstValueFrom(
+        this.http.post<RealMutationResponse>(
+          `${ApiService.BASE}/real/table/tables/${encodeURIComponent(table)}/entities`,
+          { partitionKey, rowKey, properties },
+        ),
+      ),
+    );
+  }
+
+  realListTableEntities(table: string, pk?: string): Promise<RealTableEntitiesResponse> {
+    let params = new HttpParams();
+    if (pk) params = params.set('pk', pk);
+    return this.request(
+      firstValueFrom(
+        this.http.get<RealTableEntitiesResponse>(
+          `${ApiService.BASE}/real/table/tables/${encodeURIComponent(table)}/entities`,
+          { params },
+        ),
+      ),
+    );
+  }
+
+  realDeleteTableEntity(table: string, pk: string, rowKey: string): Promise<RealMutationResponse> {
+    const params = new HttpParams().set('pk', pk);
+    return this.request(
+      firstValueFrom(
+        this.http.delete<RealMutationResponse>(
+          `${ApiService.BASE}/real/table/tables/${encodeURIComponent(table)}/entities/${encodeURIComponent(rowKey)}`,
+          { params },
+        ),
+      ),
+    );
+  }
+
+  /* key vault */
+  realListKvVaults(): Promise<RealKvVaultsResponse> {
+    return this.request(
+      firstValueFrom(this.http.get<RealKvVaultsResponse>(`${ApiService.BASE}/real/kv/vaults`)),
+    );
+  }
+
+  realCreateKvVault(name: string): Promise<RealMutationResponse> {
+    return this.request(
+      firstValueFrom(this.http.post<RealMutationResponse>(`${ApiService.BASE}/real/kv/vaults`, { name })),
+    );
+  }
+
+  realSetKvSecret(vault: string, secret: string, value: string): Promise<RealMutationResponse> {
+    return this.request(
+      firstValueFrom(
+        this.http.put<RealMutationResponse>(
+          `${ApiService.BASE}/real/kv/vaults/${encodeURIComponent(vault)}/secrets/${encodeURIComponent(secret)}`,
+          { value },
+        ),
+      ),
+    );
+  }
+
+  realGetKvSecret(vault: string, secret: string): Promise<RealKvSecretResponse> {
+    return this.request(
+      firstValueFrom(
+        this.http.get<RealKvSecretResponse>(
+          `${ApiService.BASE}/real/kv/vaults/${encodeURIComponent(vault)}/secrets/${encodeURIComponent(secret)}`,
+        ),
+      ),
+    );
+  }
+
+  realListKvSecrets(vault: string): Promise<RealKvSecretsResponse> {
+    return this.request(
+      firstValueFrom(
+        this.http.get<RealKvSecretsResponse>(
+          `${ApiService.BASE}/real/kv/vaults/${encodeURIComponent(vault)}/secrets`,
+        ),
+      ),
+    );
+  }
+
+  /* cosmos */
+  realListCosmosDbs(): Promise<RealCosmosDbsResponse> {
+    return this.request(
+      firstValueFrom(this.http.get<RealCosmosDbsResponse>(`${ApiService.BASE}/real/cosmos/dbs`)),
+    );
+  }
+
+  realCreateCosmosDb(id: string): Promise<RealMutationResponse> {
+    return this.request(
+      firstValueFrom(this.http.post<RealMutationResponse>(`${ApiService.BASE}/real/cosmos/dbs`, { id })),
+    );
+  }
+
+  realListCosmosContainers(db: string): Promise<RealCosmosContainersResponse> {
+    return this.request(
+      firstValueFrom(
+        this.http.get<RealCosmosContainersResponse>(
+          `${ApiService.BASE}/real/cosmos/dbs/${encodeURIComponent(db)}/containers`,
+        ),
+      ),
+    );
+  }
+
+  realCreateCosmosContainer(
+    db: string,
+    id: string,
+    partitionKeyPath?: string,
+  ): Promise<RealMutationResponse> {
+    return this.request(
+      firstValueFrom(
+        this.http.post<RealMutationResponse>(
+          `${ApiService.BASE}/real/cosmos/dbs/${encodeURIComponent(db)}/containers`,
+          { id, partitionKeyPath: partitionKeyPath ? partitionKeyPath : undefined },
+        ),
+      ),
+    );
+  }
+
+  realCreateCosmosItem(
+    db: string,
+    container: string,
+    id: string,
+    partitionKey: string,
+    body: string,
+    upsert?: boolean,
+  ): Promise<RealMutationResponse> {
+    return this.request(
+      firstValueFrom(
+        this.http.post<RealMutationResponse>(
+          `${ApiService.BASE}/real/cosmos/dbs/${encodeURIComponent(db)}/containers/${encodeURIComponent(container)}/items`,
+          { id, partitionKey, body, upsert: upsert ? true : undefined },
+        ),
+      ),
+    );
+  }
+
+  realGetCosmosItem(
+    db: string,
+    container: string,
+    id: string,
+    pk: string,
+  ): Promise<RealCosmosItemInfo> {
+    const params = new HttpParams().set('pk', pk);
+    return this.request(
+      firstValueFrom(
+        this.http.get<RealCosmosItemInfo>(
+          `${ApiService.BASE}/real/cosmos/dbs/${encodeURIComponent(db)}/containers/${encodeURIComponent(container)}/items/${encodeURIComponent(id)}`,
+          { params },
+        ),
+      ),
+    );
+  }
+
+  realDeleteCosmosItem(
+    db: string,
+    container: string,
+    id: string,
+    pk: string,
+  ): Promise<RealMutationResponse> {
+    const params = new HttpParams().set('pk', pk);
+    return this.request(
+      firstValueFrom(
+        this.http.delete<RealMutationResponse>(
+          `${ApiService.BASE}/real/cosmos/dbs/${encodeURIComponent(db)}/containers/${encodeURIComponent(container)}/items/${encodeURIComponent(id)}`,
+          { params },
+        ),
+      ),
+    );
+  }
+
+  realQueryCosmosItems(db: string, container: string, sql?: string): Promise<RealCosmosItemsResponse> {
+    return this.request(
+      firstValueFrom(
+        this.http.post<RealCosmosItemsResponse>(
+          `${ApiService.BASE}/real/cosmos/dbs/${encodeURIComponent(db)}/containers/${encodeURIComponent(container)}/items/query`,
+          { sql: sql ? sql : undefined },
+        ),
+      ),
+    );
+  }
+
+  /* functions */
+  realDeployFunction(appName: string): Promise<RealDeployResponse> {
+    return this.request(
+      firstValueFrom(
+        this.http.post<RealDeployResponse>(`${ApiService.BASE}/real/functions/deploy`, { appName }),
+      ),
+    );
+  }
+
+  realInvokeFunction(app: string, fn: string, name?: string): Promise<RealInvokeResponse> {
+    let params = new HttpParams();
+    if (name) params = params.set('name', name);
+    return this.request(
+      firstValueFrom(
+        this.http.get<RealInvokeResponse>(
+          `${ApiService.BASE}/real/functions/invoke/${encodeURIComponent(app)}/${encodeURIComponent(fn)}`,
+          { params },
+        ),
+      ),
+    );
+  }
+
+  /* postgres + mysql (same shape) */
+  realCreatePostgresServer(input: RealDbServerInput): Promise<RealMutationResponse> {
+    return this.request(
+      firstValueFrom(this.http.post<RealMutationResponse>(`${ApiService.BASE}/real/postgres/servers`, input)),
+    );
+  }
+
+  realListPostgresServers(): Promise<RealServersResponse> {
+    return this.request(
+      firstValueFrom(this.http.get<RealServersResponse>(`${ApiService.BASE}/real/postgres/servers`)),
+    );
+  }
+
+  realPostgresConnect(name: string): Promise<RealConnectResponse> {
+    return this.request(
+      firstValueFrom(
+        this.http.get<RealConnectResponse>(
+          `${ApiService.BASE}/real/postgres/servers/${encodeURIComponent(name)}/connect`,
+        ),
+      ),
+    );
+  }
+
+  realPostgresQuery(name: string, sql: string, database?: string): Promise<RealQueryResponse> {
+    return this.request(
+      firstValueFrom(
+        this.http.post<RealQueryResponse>(
+          `${ApiService.BASE}/real/postgres/servers/${encodeURIComponent(name)}/query`,
+          { sql, database: database ? database : undefined },
+        ),
+      ),
+    );
+  }
+
+  realCreateMysqlServer(input: RealDbServerInput): Promise<RealMutationResponse> {
+    return this.request(
+      firstValueFrom(this.http.post<RealMutationResponse>(`${ApiService.BASE}/real/mysql/servers`, input)),
+    );
+  }
+
+  realListMysqlServers(): Promise<RealServersResponse> {
+    return this.request(
+      firstValueFrom(this.http.get<RealServersResponse>(`${ApiService.BASE}/real/mysql/servers`)),
+    );
+  }
+
+  realMysqlConnect(name: string): Promise<RealConnectResponse> {
+    return this.request(
+      firstValueFrom(
+        this.http.get<RealConnectResponse>(
+          `${ApiService.BASE}/real/mysql/servers/${encodeURIComponent(name)}/connect`,
+        ),
+      ),
+    );
+  }
+
+  realMysqlQuery(name: string, sql: string, database?: string): Promise<RealQueryResponse> {
+    return this.request(
+      firstValueFrom(
+        this.http.post<RealQueryResponse>(
+          `${ApiService.BASE}/real/mysql/servers/${encodeURIComponent(name)}/query`,
+          { sql, database: database ? database : undefined },
+        ),
+      ),
+    );
+  }
+
+  /* azure sql */
+  realCreateSqlServer(input: RealDbServerInput): Promise<RealMutationResponse> {
+    return this.request(
+      firstValueFrom(this.http.post<RealMutationResponse>(`${ApiService.BASE}/real/sql/servers`, input)),
+    );
+  }
+
+  realListSqlServers(): Promise<RealServersResponse> {
+    return this.request(
+      firstValueFrom(this.http.get<RealServersResponse>(`${ApiService.BASE}/real/sql/servers`)),
+    );
+  }
+
+  realCreateSqlDatabase(server: string, name: string): Promise<RealMutationResponse> {
+    return this.request(
+      firstValueFrom(
+        this.http.post<RealMutationResponse>(
+          `${ApiService.BASE}/real/sql/servers/${encodeURIComponent(server)}/databases`,
+          { name },
+        ),
+      ),
+    );
+  }
+
+  realSqlQuery(server: string, sql: string, database: string): Promise<RealQueryResponse> {
+    return this.request(
+      firstValueFrom(
+        this.http.post<RealQueryResponse>(
+          `${ApiService.BASE}/real/sql/servers/${encodeURIComponent(server)}/query`,
+          { sql, database },
+        ),
+      ),
+    );
+  }
+
+  /* redis */
+  realCreateRedisCache(name: string): Promise<RealMutationResponse> {
+    return this.request(
+      firstValueFrom(this.http.post<RealMutationResponse>(`${ApiService.BASE}/real/redis/caches`, { name })),
+    );
+  }
+
+  realListRedisCaches(): Promise<RealRedisCachesResponse> {
+    return this.request(
+      firstValueFrom(this.http.get<RealRedisCachesResponse>(`${ApiService.BASE}/real/redis/caches`)),
+    );
+  }
+
+  realRedisExec(cache: string, command: string): Promise<RealRedisExecResponse> {
+    return this.request(
+      firstValueFrom(
+        this.http.post<RealRedisExecResponse>(
+          `${ApiService.BASE}/real/redis/caches/${encodeURIComponent(cache)}/exec`,
+          { command },
+        ),
+      ),
+    );
+  }
+
+  /* service bus */
+  realListSbQueues(): Promise<RealSbQueuesResponse> {
+    return this.request(
+      firstValueFrom(this.http.get<RealSbQueuesResponse>(`${ApiService.BASE}/real/sb/queues`)),
+    );
+  }
+
+  realCreateSbQueue(name: string): Promise<RealMutationResponse> {
+    return this.request(
+      firstValueFrom(this.http.post<RealMutationResponse>(`${ApiService.BASE}/real/sb/queues`, { name })),
+    );
+  }
+
+  realSbSendQueue(queue: string, body: string): Promise<RealMutationResponse> {
+    return this.request(
+      firstValueFrom(
+        this.http.post<RealMutationResponse>(
+          `${ApiService.BASE}/real/sb/queues/${encodeURIComponent(queue)}/send`,
+          { body },
+        ),
+      ),
+    );
+  }
+
+  realSbPeekQueue(queue: string, max?: number): Promise<RealSbPeekResponse> {
+    return this.request(
+      firstValueFrom(
+        this.http.post<RealSbPeekResponse>(
+          `${ApiService.BASE}/real/sb/queues/${encodeURIComponent(queue)}/peek`,
+          { max },
+        ),
+      ),
+    );
+  }
+
+  realSbReceiveQueue(queue: string): Promise<RealSbReceiveResponse> {
+    return this.request(
+      firstValueFrom(
+        this.http.post<RealSbReceiveResponse>(
+          `${ApiService.BASE}/real/sb/queues/${encodeURIComponent(queue)}/receive`,
+          {},
+        ),
+      ),
+    );
+  }
+
+  realSbCompleteQueue(queue: string, lockToken: string): Promise<RealMutationResponse> {
+    return this.request(
+      firstValueFrom(
+        this.http.post<RealMutationResponse>(
+          `${ApiService.BASE}/real/sb/queues/${encodeURIComponent(queue)}/complete`,
+          { lockToken },
+        ),
+      ),
+    );
+  }
+
+  realSbAbandonQueue(queue: string, lockToken: string): Promise<RealMutationResponse> {
+    return this.request(
+      firstValueFrom(
+        this.http.post<RealMutationResponse>(
+          `${ApiService.BASE}/real/sb/queues/${encodeURIComponent(queue)}/abandon`,
+          { lockToken },
+        ),
+      ),
+    );
+  }
+
+  realListSbTopics(): Promise<RealSbTopicsResponse> {
+    return this.request(
+      firstValueFrom(this.http.get<RealSbTopicsResponse>(`${ApiService.BASE}/real/sb/topics`)),
+    );
+  }
+
+  realCreateSbTopic(name: string): Promise<RealMutationResponse> {
+    return this.request(
+      firstValueFrom(this.http.post<RealMutationResponse>(`${ApiService.BASE}/real/sb/topics`, { name })),
+    );
+  }
+
+  realSbSendTopic(topic: string, body: string): Promise<RealMutationResponse> {
+    return this.request(
+      firstValueFrom(
+        this.http.post<RealMutationResponse>(
+          `${ApiService.BASE}/real/sb/topics/${encodeURIComponent(topic)}/messages`,
+          { body },
+        ),
+      ),
+    );
+  }
+
+  private realSbSubscriptionBase(topic: string, subscription: string): string {
+    return `${ApiService.BASE}/real/sb/topics/${encodeURIComponent(topic)}/subscriptions/${encodeURIComponent(subscription)}`;
+  }
+
+  realSbPeekSubscription(topic: string, subscription: string, max?: number): Promise<RealSbPeekResponse> {
+    return this.request(
+      firstValueFrom(this.http.post<RealSbPeekResponse>(`${this.realSbSubscriptionBase(topic, subscription)}/peek`, { max })),
+    );
+  }
+
+  realSbReceiveSubscription(topic: string, subscription: string): Promise<RealSbReceiveResponse> {
+    return this.request(
+      firstValueFrom(
+        this.http.post<RealSbReceiveResponse>(`${this.realSbSubscriptionBase(topic, subscription)}/receive`, {}),
+      ),
+    );
+  }
+
+  realSbCompleteSubscription(
+    topic: string,
+    subscription: string,
+    lockToken: string,
+  ): Promise<RealMutationResponse> {
+    return this.request(
+      firstValueFrom(
+        this.http.post<RealMutationResponse>(`${this.realSbSubscriptionBase(topic, subscription)}/complete`, { lockToken }),
+      ),
+    );
+  }
+
+  realSbAbandonSubscription(
+    topic: string,
+    subscription: string,
+    lockToken: string,
+  ): Promise<RealMutationResponse> {
+    return this.request(
+      firstValueFrom(
+        this.http.post<RealMutationResponse>(`${this.realSbSubscriptionBase(topic, subscription)}/abandon`, { lockToken }),
+      ),
+    );
+  }
+
+  /* event hubs */
+  realListEhHubs(): Promise<RealEhHubsResponse> {
+    return this.request(
+      firstValueFrom(this.http.get<RealEhHubsResponse>(`${ApiService.BASE}/real/eh/hubs`)),
+    );
+  }
+
+  realCreateEhHub(name: string): Promise<RealMutationResponse> {
+    return this.request(
+      firstValueFrom(this.http.post<RealMutationResponse>(`${ApiService.BASE}/real/eh/hubs`, { name })),
+    );
+  }
+
+  realEhSend(hub: string, body: string, partitionKey?: string): Promise<RealMutationResponse> {
+    return this.request(
+      firstValueFrom(
+        this.http.post<RealMutationResponse>(`${ApiService.BASE}/real/eh/hubs/${encodeURIComponent(hub)}/send`, {
+          body,
+          partitionKey: partitionKey ? partitionKey : undefined,
+        }),
+      ),
+    );
+  }
+
+  realEhRead(hub: string, count?: number): Promise<RealEhEventsResponse> {
+    return this.request(
+      firstValueFrom(
+        this.http.post<RealEhEventsResponse>(`${ApiService.BASE}/real/eh/hubs/${encodeURIComponent(hub)}/read`, {
+          count,
+        }),
       ),
     );
   }
