@@ -1,0 +1,49 @@
+import { Injectable, signal } from '@angular/core';
+
+export type DockTab = 'pipeline' | 'resources' | 'requests' | 'cli';
+
+/** Ephemeral workspace UI state: which dock is open, what's selected/focused. */
+@Injectable({ providedIn: 'root' })
+export class WorkspaceUi {
+  private readonly _dock = signal<DockTab>('pipeline');
+  private readonly _selectedApp = signal<string | null>(null);
+  private readonly _selectedSlot = signal<'production' | 'staging'>('production');
+  private readonly _yamlFocus = signal<{ marker: string; at: number } | null>(null);
+  private readonly _cliPrefill = signal<string>('');
+
+  readonly dock = this._dock.asReadonly();
+  readonly selectedApp = this._selectedApp.asReadonly();
+  readonly selectedSlot = this._selectedSlot.asReadonly();
+  readonly yamlFocus = this._yamlFocus.asReadonly();
+  readonly cliPrefill = this._cliPrefill.asReadonly();
+
+  openDock(tab: DockTab): void {
+    this._dock.set(tab);
+  }
+
+  selectApp(name: string | null): void {
+    this._selectedApp.set(name);
+  }
+
+  setSlot(slot: 'production' | 'staging'): void {
+    this._selectedSlot.set(slot);
+  }
+
+  /** Ask the YAML editor to scroll to and briefly highlight `marker`. */
+  focusYaml(marker?: string): void {
+    this._yamlFocus.set({ marker: marker ?? '', at: Date.now() });
+    this._dock.set('pipeline');
+  }
+
+  /** Hand a command to the CLI console (and open its dock). */
+  prefillCli(command: string): void {
+    this._cliPrefill.set(command);
+    this._dock.set('cli');
+  }
+
+  consumeCliPrefill(): string {
+    const value = this._cliPrefill();
+    if (value) this._cliPrefill.set('');
+    return value;
+  }
+}

@@ -1,0 +1,56 @@
+<div class="app-shell">
+  <header class="topbar">
+    <a class="brand" routerLink="/learn" aria-label="Floci Lab home">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M9 22h13a5 5 0 0 0 .7-9.95A7.5 7.5 0 0 0 8.2 10.4 5.5 5.5 0 0 0 9 22Z"/>
+          <path d="M12 26h8M7 18l-3 3 3 3M25 18l3 3-3 3"/>
+        </svg>
+      </span>
+      <span class="brand-text">
+        <span class="brand-name">Floci Lab</span>
+        <span class="brand-tag">Azure CI/CD trainer</span>
+      </span>
+    </a>
+
+    <nav class="mode-tabs" aria-label="Learning modes">
+      <a routerLink="/learn" routerLinkActive="active" class="mode-tab">Learn</a>
+      <a routerLink="/fix" routerLinkActive="active" class="mode-tab">Fix it</a>
+      <a routerLink="/sandbox" routerLinkActive="active" class="mode-tab">Sandbox</a>
+      <a routerLink="/reference" routerLinkActive="active" class="mode-tab">Reference</a>
+    </nav>
+
+    <div class="top-actions">
+      <span class="api-chip" [class.is-offline]="store.apiOnline() === false" [class.is-online]="store.apiOnline() === true">
+        <span class="api-dot" aria-hidden="true"></span>
+        @if (store.apiOnline() === false) { API offline } @else { emulator ready }
+      </span>
+      <button class="btn ghost small" type="button" (click)="reset()" title="Reset the lab environment">
+        Reset lab
+      </button>
+    </div>
+  </header>
+
+  @if (store.apiOnline() === false) {
+    <div class="offline-banner" role="alert">
+      <strong>API not reachable.</strong>
+      Start it in a second terminal with <code>npm run api</code> (port 5080), then reload.
+    </div>
+  }
+
+  <main class="layout">
+    <app-workspace />
+    <aside class="panel" aria-live="polite">
+      <router-outlet />
+    </aside>
+  </main>
+
+  <footer class="foot">
+    <span>Floci AZ emulator · everything runs locally</span>
+    <span class="foot-meta">
+      @if (store.state(); as state) { account <code>{{ state.account }}</code> · {{ state.endpoint }} }
+    </span>
+  </footer>
+</div>
+
+<app-toast />

@@ -1,0 +1,433 @@
+import { HttpClient, HttpErrorResponse, HttpParams } from '@angular/common/http';
+import { Injectable, inject } from '@angular/core';
+import { firstValueFrom } from 'rxjs';
+import {
+  AppDraft,
+  AppPatch,
+  Check,
+  CheckResult,
+  CliResult,
+  EhEvent,
+  InvokeResult,
+  LabState,
+  PipelineRun,
+  SbMessage,
+  SetupOp,
+} from './models';
+
+export interface PipelineRunResponse {
+  run: PipelineRun;
+  state: LabState;
+}
+
+export interface InvokeResponse {
+  result: InvokeResult;
+  state: LabState;
+}
+
+export interface CheckResponse {
+  passed: boolean;
+  results: CheckResult[];
+}
+
+/* Data-plane payloads (SPEC §7). `state` is optional: the contract returns
+   only the payload for receive/read/show/fire, but a state field is accepted
+   when present so LabStore can avoid an extra refresh. */
+export interface SbReceiveResponse {
+  messages: SbMessage[];
+  state?: LabState;
+}
+
+export interface EhReadResponse {
+  events: EhEvent[];
+  nextOffset: number;
+  state?: LabState;
+}
+
+export interface KvSecretShowResponse {
+  name: string;
+  value: string;
+  version: number;
+  enabled: boolean;
+}
+
+export interface TriggerFireResponse {
+  status: number;
+  body: string;
+  invocations: number;
+  state?: LabState;
+}
+
+/** Typed wrapper around every endpoint in SPEC §3. All HTTP goes through here. */
+@Injectable({ providedIn: 'root' })
+export class ApiService {
+  private readonly http = inject(HttpClient);
+  private static readonly BASE = '/api';
+
+  private async request<T>(promise: Promise<T>): Promise<T> {
+    try {
+      return await promise;
+    } catch (err) {
+      throw new Error(ApiService.message(err));
+    }
+  }
+
+  private static message(err: unknown): string {
+    if (err instanceof HttpErrorResponse) {
+      const body = err.error as { error?: string | { message?: string }; message?: string } | null;
+      if (typeof body?.error === 'string') return body.error;
+      if (body?.error && typeof body.error === 'object' && body.error.message) return body.error.message;
+      if (body?.message) return body.message;
+      if (err.status === 0) return 'Cannot reach the API. Start it with `npm run api` (port 5080).';
+      return `Request failed (HTTP ${err.status}).`;
+    }
+    return err instanceof Error ? err.message : 'Unexpected error.';
+  }
+
+  health(): Promise<boolean> {
+    return firstValueFrom(this.http.get<{ ok: boolean }>(`${ApiService.BASE}/health`))
+      .then((r) => r.ok)
+      .catch(() => false);
+  }
+
+  getState(): Promise<LabState> {
+    return this.request(firstValueFrom(this.http.get<LabState>(`${ApiService.BASE}/state`)));
+  }
+
+  reset(): Promise<LabState> {
+    return this.request(firstValueFrom(this.http.post<LabState>(`${ApiService.BASE}/lab/reset`, {})));
+  }
+
+  setup(ops: SetupOp[]): Promise<LabState> {
+    return this.request(
+      firstValueFrom(this.http.post<LabState>(`${ApiService.BASE}/lab/setup`, { ops })),
+    );
+  }
+
+  createApp(draft: AppDraft): Promise<LabState> {
+    return this.request(firstValueFrom(this.http.post<LabState>(`${ApiService.BASE}/apps`, draft)));
+  }
+
+  updateApp(name: string, patch: AppPatch): Promise<LabState> {
+    return this.request(
+      firstValueFrom(this.http.patch<LabState>(`${ApiService.BASE}/apps/${encodeURIComponent(name)}`, patch)),
+    );
+  }
+
+  setSetting(app: string, key: string, value: string): Promise<LabState> {
+    return this.request(
+      firstValueFrom(
+        this.http.put<LabState>(
+          `${ApiService.BASE}/apps/${encodeURIComponent(app)}/settings/${encodeURIComponent(key)}`,
+          { value },
+        ),
+      ),
+    );
+  }
+
+  removeSetting(app: string, key: string): Promise<LabState> {
+    return this.request(
+      firstValueFrom(
+        this.http.delete<LabState>(
+          `${ApiService.BASE}/apps/${encodeURIComponent(app)}/settings/${encodeURIComponent(key)}`,
+        ),
+      ),
+    );
+  }
+
+  deploy(app: string, slot = 'production'): Promise<LabState> {
+    return this.request(
+      firstValueFrom(
+        this.http.post<LabState>(`${ApiService.BASE}/apps/${encodeURIComponent(app)}/deploy`, { slot }),
+      ),
+    );
+  }
+
+  swap(app: string, source: string, target: string): Promise<LabState> {
+    return this.request(
+      firstValueFrom(
+        this.http.post<LabState>(`${ApiService.BASE}/apps/${encodeURIComponent(app)}/swap`, { source, target }),
+      ),
+    );
+  }
+
+  invoke(app: string, fn: string, name?: string, slot?: string): Promise<InvokeResponse> {
+    let params = new HttpParams();
+    if (name) params = params.set('name', name);
+    if (slot) params = params.set('slot', slot);
+    return this.request(
+      firstValueFrom(
+        this.http.get<InvokeResponse>(
+          `${ApiService.BASE}/apps/${encodeURIComponent(app)}/invoke/${encodeURIComponent(fn)}`,
+          { params },
+        ),
+      ),
+    );
+  }
+
+  runPipeline(yaml: string): Promise<PipelineRunResponse> {
+    return this.request(
+      firstValueFrom(this.http.post<PipelineRunResponse>(`${ApiService.BASE}/pipeline/run`, { yaml })),
+    );
+  }
+
+  check(checks: Check[], yaml: string): Promise<CheckResponse> {
+    return this.request(
+      firstValueFrom(this.http.post<CheckResponse>(`${ApiService.BASE}/check`, { checks, yaml })),
+    );
+  }
+
+  cli(command: string): Promise<CliResult> {
+    return this.request(firstValueFrom(this.http.post<CliResult>(`${ApiService.BASE}/cli`, { command })));
+  }
+
+  /* ---------------------------------------------------------- blob storage */
+
+  createContainer(name: string, publicAccess?: 'off' | 'blob' | 'container'): Promise<LabState> {
+    return this.request(
+      firstValueFrom(
+        this.http.post<LabState>(`${ApiService.BASE}/storage/containers`, { name, publicAccess }),
+      ),
+    );
+  }
+
+  uploadBlob(container: string, name: string, content: string, contentType?: string): Promise<LabState> {
+    return this.request(
+      firstValueFrom(
+        this.http.post<LabState>(
+          `${ApiService.BASE}/storage/containers/${encodeURIComponent(container)}/blobs`,
+          { name, content, contentType },
+        ),
+      ),
+    );
+  }
+
+  deleteBlob(container: string, blob: string): Promise<LabState> {
+    return this.request(
+      firstValueFrom(
+        this.http.delete<LabState>(
+          `${ApiService.BASE}/storage/containers/${encodeURIComponent(container)}/blobs/${encodeURIComponent(blob)}`,
+        ),
+      ),
+    );
+  }
+
+  /* ------------------------------------------------------------- service bus */
+
+  createSbQueue(name: string): Promise<LabState> {
+    return this.request(
+      firstValueFrom(this.http.post<LabState>(`${ApiService.BASE}/sb/queues`, { name })),
+    );
+  }
+
+  createSbTopic(name: string, subscriptions?: string[]): Promise<LabState> {
+    return this.request(
+      firstValueFrom(
+        this.http.post<LabState>(`${ApiService.BASE}/sb/topics`, {
+          name,
+          subscriptions: subscriptions && subscriptions.length > 0 ? subscriptions : undefined,
+        }),
+      ),
+    );
+  }
+
+  sbSendQueue(queue: string, body: string): Promise<LabState> {
+    return this.request(
+      firstValueFrom(
+        this.http.post<LabState>(
+          `${ApiService.BASE}/sb/queues/${encodeURIComponent(queue)}/messages`,
+          { body },
+        ),
+      ),
+    );
+  }
+
+  sbReceiveQueue(queue: string, max?: number): Promise<SbReceiveResponse> {
+    return this.request(
+      firstValueFrom(
+        this.http.post<SbReceiveResponse>(
+          `${ApiService.BASE}/sb/queues/${encodeURIComponent(queue)}/receive`,
+          { max },
+        ),
+      ),
+    );
+  }
+
+  sbCompleteQueue(queue: string, lockToken: string): Promise<LabState> {
+    return this.request(
+      firstValueFrom(
+        this.http.post<LabState>(
+          `${ApiService.BASE}/sb/queues/${encodeURIComponent(queue)}/complete`,
+          { lockToken },
+        ),
+      ),
+    );
+  }
+
+  sbAbandonQueue(queue: string, lockToken: string): Promise<LabState> {
+    return this.request(
+      firstValueFrom(
+        this.http.post<LabState>(
+          `${ApiService.BASE}/sb/queues/${encodeURIComponent(queue)}/abandon`,
+          { lockToken },
+        ),
+      ),
+    );
+  }
+
+  sbSendTopic(topic: string, body: string): Promise<LabState> {
+    return this.request(
+      firstValueFrom(
+        this.http.post<LabState>(
+          `${ApiService.BASE}/sb/topics/${encodeURIComponent(topic)}/messages`,
+          { body },
+        ),
+      ),
+    );
+  }
+
+  sbReceiveTopicSubscription(
+    topic: string,
+    subscription: string,
+    max?: number,
+  ): Promise<SbReceiveResponse> {
+    return this.request(
+      firstValueFrom(
+        this.http.post<SbReceiveResponse>(
+          `${ApiService.BASE}/sb/topics/${encodeURIComponent(topic)}/subscriptions/${encodeURIComponent(subscription)}/receive`,
+          { max },
+        ),
+      ),
+    );
+  }
+
+  sbCompleteTopicSubscription(topic: string, subscription: string, lockToken: string): Promise<LabState> {
+    return this.request(
+      firstValueFrom(
+        this.http.post<LabState>(
+          `${ApiService.BASE}/sb/topics/${encodeURIComponent(topic)}/subscriptions/${encodeURIComponent(subscription)}/complete`,
+          { lockToken },
+        ),
+      ),
+    );
+  }
+
+  sbAbandonTopicSubscription(topic: string, subscription: string, lockToken: string): Promise<LabState> {
+    return this.request(
+      firstValueFrom(
+        this.http.post<LabState>(
+          `${ApiService.BASE}/sb/topics/${encodeURIComponent(topic)}/subscriptions/${encodeURIComponent(subscription)}/abandon`,
+          { lockToken },
+        ),
+      ),
+    );
+  }
+
+  /* -------------------------------------------------------------- event hubs */
+
+  createEventHub(name: string, partitions?: number): Promise<LabState> {
+    return this.request(
+      firstValueFrom(this.http.post<LabState>(`${ApiService.BASE}/eh/hubs`, { name, partitions })),
+    );
+  }
+
+  ehSend(hub: string, body: string, partitionKey?: string): Promise<LabState> {
+    return this.request(
+      firstValueFrom(
+        this.http.post<LabState>(`${ApiService.BASE}/eh/hubs/${encodeURIComponent(hub)}/events`, {
+          body,
+          partitionKey: partitionKey ? partitionKey : undefined,
+        }),
+      ),
+    );
+  }
+
+  ehRead(hub: string, group?: string, count?: number): Promise<EhReadResponse> {
+    let params = new HttpParams();
+    if (group) params = params.set('group', group);
+    if (count !== undefined && count !== null) params = params.set('count', String(count));
+    return this.request(
+      firstValueFrom(
+        this.http.get<EhReadResponse>(`${ApiService.BASE}/eh/hubs/${encodeURIComponent(hub)}/events`, {
+          params,
+        }),
+      ),
+    );
+  }
+
+  /* --------------------------------------------------------------- key vault */
+
+  createKeyVault(name: string): Promise<LabState> {
+    return this.request(
+      firstValueFrom(this.http.post<LabState>(`${ApiService.BASE}/keyvaults`, { name })),
+    );
+  }
+
+  kvSetSecret(vault: string, secret: string, value: string): Promise<LabState> {
+    return this.request(
+      firstValueFrom(
+        this.http.put<LabState>(
+          `${ApiService.BASE}/keyvaults/${encodeURIComponent(vault)}/secrets/${encodeURIComponent(secret)}`,
+          { value },
+        ),
+      ),
+    );
+  }
+
+  kvShowSecret(vault: string, secret: string, principal?: string): Promise<KvSecretShowResponse> {
+    let params = new HttpParams();
+    if (principal) params = params.set('principal', principal);
+    return this.request(
+      firstValueFrom(
+        this.http.get<KvSecretShowResponse>(
+          `${ApiService.BASE}/keyvaults/${encodeURIComponent(vault)}/secrets/${encodeURIComponent(secret)}`,
+          { params },
+        ),
+      ),
+    );
+  }
+
+  kvGrant(vault: string, principal: string, permissions: string[]): Promise<LabState> {
+    return this.request(
+      firstValueFrom(
+        this.http.post<LabState>(
+          `${ApiService.BASE}/keyvaults/${encodeURIComponent(vault)}/policies`,
+          { principal, permissions },
+        ),
+      ),
+    );
+  }
+
+  /* ------------------------------------------------------- function apps §7.5 */
+
+  addFunction(app: string, name: string, trigger?: string, methods?: string[]): Promise<LabState> {
+    return this.request(
+      firstValueFrom(
+        this.http.post<LabState>(`${ApiService.BASE}/apps/${encodeURIComponent(app)}/functions`, {
+          name,
+          methods,
+          trigger,
+        }),
+      ),
+    );
+  }
+
+  assignIdentity(app: string): Promise<LabState> {
+    return this.request(
+      firstValueFrom(
+        this.http.post<LabState>(`${ApiService.BASE}/apps/${encodeURIComponent(app)}/identity/assign`, {}),
+      ),
+    );
+  }
+
+  fireTrigger(app: string, fn: string): Promise<TriggerFireResponse> {
+    return this.request(
+      firstValueFrom(
+        this.http.post<TriggerFireResponse>(
+          `${ApiService.BASE}/apps/${encodeURIComponent(app)}/triggers/${encodeURIComponent(fn)}/fire`,
+          {},
+        ),
+      ),
+    );
+  }
+}

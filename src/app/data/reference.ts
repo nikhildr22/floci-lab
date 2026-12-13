@@ -1,0 +1,346 @@
+import type { ReferenceSection } from '../core/models';
+
+export const REFERENCE: ReferenceSection[] = [
+  {
+    id: 'floci-basics',
+    title: 'Floci basics',
+    icon: 'cloud',
+    cards: [
+      {
+        id: 'floci-account',
+        title: 'Account, endpoint & URLs',
+        icon: 'cloud',
+        summary: 'The pre-provisioned lab account and the function URL pattern.',
+        body: `Floci AZ is a local Azure emulator. This lab is pre-provisioned — no sign-in, no billing.
+
+- Account: \`devstoreaccount1\`
+- Endpoint: \`http://localhost:4577\`
+- Region: \`westus\`; resource group: \`rg-floci-lab\`
+- Storage account: \`devstoreaccount1\` (blob, queue, table)
+
+Function URL pattern:
+
+\`http://localhost:4577/devstoreaccount1-functions/api/{app}/{function}?name=CI\`
+
+For this lab \`{app}\` is \`hello-lab\` and \`{function}\` is \`HelloHttp\`. Add \`&slot=staging\` to call the staging slot instead of production.`
+      },
+      {
+        id: 'floci-script-root',
+        title: 'Why the script root exists',
+        icon: 'settings',
+        summary: 'Floci nests each function under /home/site/wwwroot — the host must be pointed there.',
+        body: `Floci copies each deployed function into its own folder: \`/home/site/wwwroot/HelloHttp\`.
+
+A .NET isolated publish puts \`.azurefunctions/\` at the package root, so the host must be told to look in that nested per-function folder. The effective script root is the app script root, or the \`AzureWebJobsScriptRoot\` setting if the app value is unset:
+
+\`/home/site/wwwroot/HelloHttp\`
+
+- Good: app script root set (Resources panel, \`updateApp\`, or the deploy task \`scriptRoot\` input)
+- Also good: setting \`AzureWebJobsScriptRoot=/home/site/wwwroot/HelloHttp\`
+- Broken: neither set — the host starts and finds no functions, and invocation returns 500`
+      }
+    ]
+  },
+  {
+    id: 'deploy-contract',
+    title: 'Deploy contract',
+    icon: 'list',
+    cards: [
+      {
+        id: 'contract-checklist',
+        title: 'The 8 deploy conditions',
+        icon: 'check',
+        summary: 'Every condition a successful deploy and invoke depends on.',
+        body: `A deploy only counts when the whole chain holds. Miss one and you get 404, 500, or 503:
+
+- The app exists, by exact name (\`hello-lab\`)
+- An artifact exists, published and packaged
+- \`.azurefunctions/\` sits at the ZIP root (\`rootValid\`)
+- App stack matches the repo: \`DOTNET-ISOLATED|10.0\` for \`net10.0\`
+- Setting \`FUNCTIONS_WORKER_RUNTIME=dotnet-isolated\` is present
+- Effective script root is \`/home/site/wwwroot/HelloHttp\`
+- The target slot has a deployment
+- The app status is \`running\`, not \`stopped\`
+
+Deploying records a version; it does not prove the host can start. That is what the smoke test is for.`
+      },
+      {
+        id: 'zip-root-rule',
+        title: 'The ZIP root rule',
+        icon: 'package',
+        summary: 'Zip the contents of publish/, never the publish folder itself.',
+        body: `\`dotnet publish ... -o publish\` writes \`MyFunctionApp.dll\`, \`host.json\`, and \`.azurefunctions/functions.metadata\` into \`publish/\`.
+
+The ZIP root must be that folder's contents, because Floci looks for \`.azurefunctions/\` beside the DLL at the archive root.
+
+- Right: run zip with \`workingDirectory: publish\`
+- Wrong: zip from the repo root — entries land under \`publish/\`, so \`.azurefunctions/\` is one level too deep
+
+Check the artifact before deploying: \`rootValid\` must be true and the file list must include \`.azurefunctions/functions.metadata\` at the top level.`
+      }
+    ]
+  },
+  {
+    id: 'pipeline-yaml',
+    title: 'Pipeline YAML',
+    icon: 'terminal',
+    cards: [
+      {
+        id: 'pipeline-shape',
+        title: 'Stages, variables & dependsOn',
+        icon: 'list',
+        summary: 'Top-level shape, variable expansion, and stage ordering.',
+        body: `Top-level shape (short form):
+
+trigger: main
+variables:
+  appName: hello-lab
+  functionName: HelloHttp
+stages:
+  - stage: Build
+    steps: [...]
+
+- \`$(appName)\` expands from \`variables:\`; built-ins are \`$(account)\` and \`$(endpoint)\`
+- Secret variables such as \`$(STORAGE_CONNECTION_STRING)\` resolve from the secret store and are masked in logs
+- Undefined variables expand to empty, so a missing \`variables:\` block silently breaks names
+- Stages run in authored order; a failed stage skips every later stage
+- \`dependsOn: Build\` requires that stage to have succeeded first`
+      },
+      {
+        id: 'pipeline-script-steps',
+        title: 'script: commands',
+        icon: 'terminal',
+        summary: 'The simulated shell commands: publish, zip, curl smoke, az settings and swap.',
+        body: `- \`dotnet publish MyFunctionApp -c Release -o publish\` — creates the artifact (\`published\`)
+- \`zip -qr fn.zip .\` — packages it; add \`workingDirectory: publish\` or the root is nested
+- \`curl "http://localhost:4577/.../HelloHttp?name=CI"\` — smoke test; a non-2xx response fails the step
+- \`az functionapp config appsettings set --name hello-lab --settings "K=V"\` — sets app settings
+- \`az functionapp deployment slot swap --name hello-lab --slot staging --target-slot production\` — swaps slots
+- \`dotnet test\`, \`echo ...\` — succeed; other commands are simulated no-ops`
+      },
+      {
+        id: 'pipeline-tasks',
+        title: 'Task types',
+        icon: 'play',
+        summary: 'Deploy, settings, manage/swap, CLI — and the guardrail on everything else.',
+        body: `- \`AzureFunctionApp@2\` — deploy; inputs \`appName\` (required), \`package\`, \`slot\`, \`scriptRoot\`, \`functionName\`. A \`scriptRoot\` input also sets the app script root
+- \`AzureAppServiceSettings@1\` — inputs \`appName\` and an \`appSettings: |\` literal block of \`KEY=VALUE\` lines
+- \`AzureAppServiceManage@0\` — \`action: Swap Slots\` with \`sourceSlot\`/\`targetSlot\`, or \`Start\` / \`Stop\`
+- \`AzureCLI@2\` — runs supported \`az\` commands from \`inlineScript\`
+- No-ops: \`UseDotNet@2\`, \`NodeTool@0\`, \`PublishPipelineArtifact@1\`, \`PublishBuildArtifacts@1\`, \`DownloadPipelineArtifact@2\`
+- Anything else fails the step as an unsupported task — that guardrail is deliberate`
+      }
+    ]
+  },
+  {
+    id: 'error-decoder',
+    title: 'Error decoder',
+    icon: 'alert',
+    cards: [
+      {
+        id: 'error-404',
+        title: '404 — not found',
+        icon: 'search',
+        summary: 'Wrong app name, empty slot, or unknown function.',
+        body: `- \`App '...' was not found\` — name typo or app never created. Compare \`$(appName)\` with the Resources app name, character by character
+- \`No deployment in slot '...'\` — app exists but that slot is empty; deploy first, or call the slot that holds a version
+- \`Function '...' is not registered\` — only \`HelloHttp\` exists in this repo; check the function segment of the URL
+
+404 is about addressing: account, app, function, slot. Fix the name before debugging the host.`
+      },
+      {
+        id: 'error-500-503',
+        title: '500 & 503 — host will not start',
+        icon: 'alert',
+        summary: 'Script root, worker runtime, stack mismatch (code 150), or a stopped app.',
+        body: `- \`500 ... Function host failed to start: expected script root '/home/site/wwwroot/HelloHttp' but found '(unset)'\` — set the app script root or \`AzureWebJobsScriptRoot\`, then re-run
+- \`500 ... FUNCTIONS_WORKER_RUNTIME is '...', expected 'dotnet-isolated'\` — set the worker runtime setting
+- \`503 ... exited with code 150: stack DOTNET-ISOLATED|8.0 cannot run net10.0\` — update the app stack to \`DOTNET-ISOLATED|10.0\` and redeploy
+- \`503 ... Function app ... is stopped\` — start/restart the app
+
+Both 500 and 503 can follow a green Deploy stage: deploying records the package, invoking starts the host.`
+      },
+      {
+        id: 'error-zip',
+        title: 'ZIP-root errors',
+        icon: 'package',
+        summary: 'Nested .azurefunctions/, or an artifact that was never published/packaged.',
+        body: `- \`ZIP root is wrong: '.azurefunctions/' is nested under 'publish/'\` — zip from inside \`publish/\` (\`workingDirectory: publish\`)
+- \`Artifact was not published\` / \`was not packaged\` — run \`dotnet publish ... -o publish\`, then zip, in that order
+- Artifact files listed as \`publish/MyFunctionApp.dll\` etc. — the whole folder was zipped; the contents should be at the root
+
+Same files, one folder too deep, broken host. Check \`rootValid\` before you blame the app.`
+      }
+    ]
+  },
+  {
+    id: 'operate',
+    title: 'CLI, secrets & slots',
+    icon: 'terminal',
+    cards: [
+      {
+        id: 'cli-cheat-sheet',
+        title: 'az / floci cheat sheet',
+        icon: 'terminal',
+        summary: 'The CLI dock subset — same lab state as the panels.',
+        body: `- \`floci status\` — account, apps, artifact, last run at a glance
+- \`floci apps\` — list apps with stack, status, slot versions
+- \`floci inspect hello-lab\` — stack, runtime, script root, settings, slots, function endpoint
+- \`az functionapp create --name hello-lab --stack "DOTNET-ISOLATED|10.0" --runtime dotnet-isolated --script-root /home/site/wwwroot/HelloHttp\`
+- \`az functionapp config appsettings set --name hello-lab --settings "LOG_LEVEL=debug"\`
+- \`az functionapp deployment slot swap --name hello-lab --slot staging --target-slot production\`
+- \`az functionapp restart --name hello-lab\`
+- \`curl "http://localhost:4577/devstoreaccount1-functions/api/hello-lab/HelloHttp?name=CLI"\`
+
+Type \`help\` in the CLI dock for the exact supported subset. Unknown commands exit 1 with a hint.`
+      },
+      {
+        id: 'secrets-and-settings',
+        title: 'Secrets & settings',
+        icon: 'key',
+        summary: 'Reference the secret variable; never paste the key. Redaction is not breakage.',
+        body: `Reference secrets, never copy them into YAML:
+
+AzureWebJobsStorage=$(STORAGE_CONNECTION_STRING)
+
+- Put that line inside the \`appSettings: |\` literal block of \`AzureAppServiceSettings@1\`
+- The lab resolves \`$(STORAGE_CONNECTION_STRING)\` from the secret store at run time and masks it in logs
+- \`AccountKey=\` or \`DefaultEndpointsProtocol=\` in YAML means a leaked key — rotate it and remove it
+- The UI shows secret settings as \`***\`; that is redaction in the state response, not a broken setting
+
+Settings that carry the contract: \`FUNCTIONS_WORKER_RUNTIME=dotnet-isolated\`, \`AzureWebJobsStorage\`, and optionally \`AzureWebJobsScriptRoot=/home/site/wwwroot/HelloHttp\`.`
+      },
+      {
+        id: 'slots-and-rollback',
+        title: 'Slots, swap & rollback',
+        icon: 'swap',
+        summary: 'Verify in staging, swap to production — swap again to roll back.',
+        body: `Every app gets \`production\` and \`staging\` slots. Settings are shared by both slots; deployments are not.
+
+- Deploy the new drop with \`slot: staging\` on \`AzureFunctionApp@2\`
+- Smoke the staging URL: append \`&slot=staging\`
+- Swap \`staging\` → \`production\` to promote; production serves the new version instantly, staging keeps the previous one
+- Rollback is the same swap in reverse — the old release is already there, no rebuild or redeploy
+
+A swap is recorded with the production version transition (\`v1 → v2\`, or \`v2 → v1\` on rollback), so you can verify promotion actually happened.`
+      }
+    ]
+  },
+  {
+    id: 'local-workflow',
+    title: 'Local workflow',
+    icon: 'play',
+    cards: [
+      {
+        id: 'run-the-lab',
+        title: 'npm run api / npm start',
+        icon: 'play',
+        summary: 'API on :5080, Angular on :4200 with /api proxied.',
+        body: `From \`floci-lab/\`, in two terminals:
+
+npm run api
+npm start
+
+- \`npm run api\` — ASP.NET Core API on \`http://localhost:5080\`
+- \`npm start\` — Angular dev server on \`http://localhost:4200\`; \`/api\` is proxied to the API
+- \`npm run dev\` — both processes together (\`scripts/dev.mjs\`)
+- \`npm run build\` — production Angular build
+
+State is in-memory and resets when the API restarts. If the UI says the API is offline, start \`npm run api\` first — the panel cannot load lab state without it.`
+      },
+      {
+        id: 'real-deploy-script',
+        title: 'The real deploy.sh',
+        icon: 'rocket',
+        summary: 'Outside the simulator, ./deploy.sh deploys to real Floci with the same contract.',
+        body: `In the wider workspace root (next to \`MyFunctionApp/\`), the real Floci deploy script mirrors the lab pipeline:
+
+./deploy.sh hello-lab HelloHttp MyFunctionApp
+
+- Publishes with \`dotnet publish ... -o publish/\`
+- Packages by zipping from inside \`publish/\` — and verifies \`.azurefunctions/\` is at the ZIP root
+- Creates/updates the app with stack \`DOTNET-ISOLATED|10.0\` and environment \`AzureWebJobsScriptRoot=/home/site/wwwroot/HelloHttp\`
+- Uploads the function, then invokes it with \`?name=Deploy\`
+
+Same contract as the simulator, against the real emulator on \`http://localhost:4577\`: publish → zip from \`publish/\` → matching stack → script root → invoke.`
+      }
+    ]
+  },
+  {
+    id: 'more-services',
+    title: 'More Azure services',
+    icon: 'layers',
+    cards: [
+      {
+        id: 'cosmos-db',
+        title: 'Cosmos DB',
+        icon: 'cube',
+        summary: 'Globally distributed NoSQL with provisioned RU/s — or pick relational when joins rule.',
+        body: `Cosmos DB is Azure's globally distributed NoSQL database. Pick the SQL API for JSON documents addressed by a partition key, or another API when you need Mongo/Cassandra shapes.
+
+- Provision throughput in RU/s (request units): predictable latency, billed whether used or not
+- Multi-region writes and automatic failover for global apps
+- Consistency from strong down to eventual — stronger costs latency
+- Item = one JSON document; query by partition key to stay cheap
+
+Choose Cosmos when data is document-shaped, globally read/written, and latency-critical. Choose relational (Azure SQL) when it is normalized tables with joins and cross-table transactions — integrity rules matter more than geo-scale.`
+      },
+      {
+        id: 'table-queue-storage',
+        title: 'Table & Queue Storage',
+        icon: 'package',
+        summary: 'The simple services beside Blob: keyed rows and plain queues in the storage account.',
+        body: `Storage accounts (like \`devstoreaccount1\`) bundle three simple services beside Blob:
+
+- **Table Storage**: semi-structured entities keyed by partition + row key — cheap, massive, schemaless-ish rows
+- **Queue Storage**: simple messages, at-least-once delivery, retained 7 days — the lightweight background-work queue
+- **Blob Storage**: unstructured objects (files, images) — large payloads, not queryable rows
+
+Table vs Blob: query and update fields in place → Table; store the file itself → Blob. Need rich transactions, ordering, or dead-lettering → graduate to Service Bus queues.`
+      },
+      {
+        id: 'app-service',
+        title: 'App Service vs Functions',
+        icon: 'cloud',
+        summary: 'Always-on web apps on a plan you size — or event-driven Functions when work arrives as events.',
+        body: `App Service runs always-on web apps and APIs on a plan you size yourself. Functions run event-driven code.
+
+- **App Service**: predictable and warm — websockets, stateful sessions, heavy HTTP APIs
+- **Functions Consumption**: scale-to-zero, pay per execution — sporadic triggers, bursty jobs
+- **Functions Premium**: warm Functions when you want events without cold starts
+
+az functionapp create --name x --stack "DOTNET-ISOLATED|10.0" --plan Premium
+
+Same settings and slots story in both. Reach for App Service when the process must stay up; reach for Functions when work arrives as events.`
+      },
+      {
+        id: 'managed-identity',
+        title: 'Managed Identity',
+        icon: 'key',
+        summary: 'A resource-owned principal for passwordless access — system-assigned vs user-assigned.',
+        body: `Managed identity lets a resource authenticate with its own Entra principal — no client secret in config, nothing to rotate, nothing to leak.
+
+- **System-assigned**: created with the resource, dies with it. One per app (\`principal-<app>\` in this lab)
+- **User-assigned**: standalone and shareable across resources; you manage its lifecycle
+
+az functionapp identity assign --name hello-lab
+
+Assign one, then grant RBAC or vault access policies to the principal instead of sharing keys. It is the passwordless default for Key Vault secret references, Blob Storage, and Service Bus.`
+      },
+      {
+        id: 'api-management',
+        title: 'API Management',
+        icon: 'shield',
+        summary: 'A gateway front door: auth, quotas, and policies in front of your APIs.',
+        body: `API Management is a gateway in front of your APIs: one managed front door for auth, quotas, and policy.
+
+- Validate keys, JWTs, or OAuth claims before traffic reaches the backend
+- Throttle and quota per caller so one client cannot starve the rest
+- Policies (XML): set or transform headers, rewrite URLs, add CORS, cache responses
+- Revisions and versions: publish a new API shape without breaking current callers
+
+Reach for it when several consumers share an API and you need cross-cutting rules in one place — not for a single internal function call.`
+      }
+    ]
+  }
+];
